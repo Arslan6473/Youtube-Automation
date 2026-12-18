@@ -1,0 +1,49 @@
+import { PRESET_CHARACTERS } from "@/core/characters";
+import { mockStory } from "@/core/mock-stories";
+import { buildTimeline } from "@/core/timeline";
+import { ACTIONS, BACKGROUNDS, EXPRESSIONS } from "@/core/vocab";
+import { paintBackground } from "@/engine/backgrounds";
+import { poseFor } from "@/engine/pose";
+import { loadFonts, renderFrame } from "@/engine/renderer";
+import { buildCharacter } from "@/engine/rig";
+import { paint } from "@/engine/shapes";
+
+const canvas = (w: number, h: number) => { const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d")!; x.fillStyle = "#cfe3f2"; x.fillRect(0, 0, w, h); return [c, x] as const; };
+export const api = {
+  async cast() {
+    const [c, x] = canvas(1750, 1500);
+    PRESET_CHARACTERS.forEach((p, i) => { x.save(); x.translate(125 + i * 250, 640); paint(x, buildCharacter(p.appearance, poseFor("idle", "happy", 0.4))); x.restore(); });
+    EXPRESSIONS.forEach((e, i) => { x.save(); x.translate(90 + i * 174, 1480); x.scale(1.2, 1.2); paint(x, buildCharacter(PRESET_CHARACTERS[i % 7]!.appearance, poseFor("idle", e, 0.4))); x.restore(); });
+    return c.toDataURL("image/jpeg", 0.85);
+  },
+  async actions(i: number) {
+    const [c, x] = canvas(1800, 1350);
+    ACTIONS.forEach((a, n) => { x.save(); x.translate(190 + (n % 5) * 350, 400 + Math.floor(n / 5) * 450); x.scale(0.75, 0.75); paint(x, buildCharacter(PRESET_CHARACTERS[i]!.appearance, poseFor(a, "neutral", 0.9))); x.restore(); x.fillStyle = "#000"; x.font = "26px sans-serif"; x.fillText(a, 20 + (n % 5) * 350, 440 + Math.floor(n / 5) * 450); });
+    return c.toDataURL("image/jpeg", 0.85);
+  },
+  async backgrounds() {
+    await loadFonts(); const [c, x] = canvas(1620, 960);
+    BACKGROUNDS.forEach((b, i) => { x.save(); x.beginPath(); x.rect((i % 6) * 270, Math.floor(i / 6) * 480, 270, 480); x.clip(); x.translate((i % 6) * 270, Math.floor(i / 6) * 480); x.scale(0.25, 0.25); paintBackground(x, b); x.restore(); });
+    return c.toDataURL("image/jpeg", 0.85);
+  },
+  async frames(seed: number, times: number[]) {
+    await loadFonts();
+    const story = mockStory({ category: "everyday", language: "en", durationSec: 40, cast: PRESET_CHARACTERS, recent: [], seed }), tl = buildTimeline(story);
+    const [c, x] = canvas(times.length * 400, 711), [f, fx] = canvas(1080, 1920);
+    times.forEach((t, i) => { renderFrame(fx, { timeline: tl, cast: PRESET_CHARACTERS, title: story.title }, t); x.drawImage(f, i * 400, 0, 395, 711); });
+    return c.toDataURL("image/jpeg", 0.88);
+  },
+};
+Object.assign(window, { api });
+import { produceEpisode } from "@/engine/pipeline";
+import { detectCapabilities } from "@/engine/export/encode";
+Object.assign(api, {
+  caps: detectCapabilities,
+  async produce(seed: number, provider: "babble" | "kokoro", forcePath?: "webcodecs" | "ffmpeg") {
+    const story = mockStory({ category: "everyday", language: "en", durationSec: 40, cast: PRESET_CHARACTERS, recent: [], seed });
+    const notes = new Set<string>(), t0 = performance.now();
+    const r = await produceEpisode({ story, cast: PRESET_CHARACTERS, title: story.title, seed, provider, forcePath, onProgress: (p) => notes.add(p.stage) });
+    const bytes = new Uint8Array(await r.blob.arrayBuffer()); let s = ""; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    return { base64: btoa(s), report: r.report, path: r.path, stages: [...notes], ms: performance.now() - t0, dialogue: r.timeline.dialogue.map((d) => ({ start: d.audioStart, end: d.audioEnd })), duration: r.timeline.duration, thumb: r.thumbnail.size };
+  },
+});

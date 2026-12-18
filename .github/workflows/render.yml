@@ -1,0 +1,32 @@
+name: Cloud renderer
+# Renders queued episodes in headless Chrome. Needs the secrets APP_URL and WORKER_SECRET.
+# Off-the-hour times avoid GitHub's busiest minutes. The later runs are retries: with nothing queued they end in under two minutes.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+    - cron: "41 5 * * *"
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloud-renderer
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install the browser driver only
+        run: npm install --no-save --no-package-lock --ignore-scripts --prefix "$RUNNER_TEMP/driver" playwright-core@1.66.0 && cp worker/render.mjs "$RUNNER_TEMP/driver/"
+      - name: Render
+        working-directory: ${{ runner.temp }}/driver
+        run: node render.mjs
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+          VERCEL_BYPASS_SECRET: ${{ secrets.VERCEL_BYPASS_SECRET }}

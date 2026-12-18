@@ -1,0 +1,39 @@
+"use client";
+import { Mic, Play, Square, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+import type { CastMember } from "@/core/characters";
+import { MUSIC_MOODS, SFX, type Language } from "@/core/vocab";
+import { decodeAudio, durationOf, encodeWav, normalize, trimSilence, type Pcm } from "@/engine/audio/pcm";
+import { synthMusic, synthSfx } from "@/engine/audio/synth";
+import { speak, ttsProviders, type TtsProviderId } from "@/engine/audio/tts";
+import { api } from "@/lib/api";
+import { playPcm } from "@/lib/play";
+import { putFile } from "@/lib/run-render";
+import { useAction } from "@/lib/use-action";
+import { Button, Card, CardTitle, Notice, Select, Slider } from "./ui";
+
+type Line = { id: string; text: string; character: string; url: string | null; source: "generated" | "recorded" | null };
+type Settings = { tts_provider: TtsProviderId; voice_volume: number; music_volume: number; sfx_volume: number };
+const pct = (v: number) => `${Math.round(v * 100)}%`, nice = (s: string) => s.replaceAll("_", " ");
+export function AudioStudio({ episodeId, language, lines, cast, settings, locked }: { episodeId: string | null; language: Language; lines: Line[]; cast: CastMember[]; settings: Settings; locked: boolean }) {
+  const [s, setS] = useState(settings), [note, setNote] = useState<string | null>(null), [recording, setRecording] = useState<string | null>(null), rec = useRef<MediaRecorder | null>(null), { busy, error, done, run, setError } = useAction(), p = ttsProviders[s.tts_provider];
+  const say = async (l: Line): Promise<Pcm> => { const who = cast.find((c) => c.slug === l.character)!; await p.prepare?.(setNote); setNote(`Voicing “${l.text}”`); return speak(s.tts_provider, { text: l.text, voice: who.voice, language, tempo: 1 }); };
+  const store = async (id: string, pcm: Pcm, source: "generated" | "recorded") => { const { path, url } = await api<{ path: string; url: string }>(`/api/episodes/${episodeId}/audio`, { beatId: id, mime: "audio/wav" }); await putFile(url, new Blob([encodeWav(pcm)], { type: "audio/wav" })); await api(`/api/episodes/${episodeId}/audio`, { beatId: id, path, source, durationSec: durationOf(pcm) }, "PUT"); };
+  const hear = (l: Line) => run(l.id, async () => { try { await playPcm(l.url ? await decodeAudio(await (await fetch(l.url)).arrayBuffer()) : await say(l)); } finally { setNote(null); } });
+  const record = async (l: Line) => {
+    if (recording) { rec.current?.stop(); return; } setError(null);
+    try { const stream = await navigator.mediaDevices.getUserMedia({ audio: true }), r = new MediaRecorder(stream), parts: Blob[] = []; rec.current = r; r.ondataavailable = (e) => parts.push(e.data);
+      r.onstop = () => { stream.getTracks().forEach((t) => t.stop()); setRecording(null); void run(`${l.id}-rec`, async () => { const pcm = normalize(trimSilence(await decodeAudio(await new Blob(parts).arrayBuffer()), 0.02, 0.06)); if (durationOf(pcm) < 0.2) throw new Error("That recording was silent. Check your microphone and try again."); await store(l.id, pcm, "recorded"); }, "Recording saved"); };
+      r.start(); setRecording(l.id); setTimeout(() => { if (r.state === "recording") r.stop(); }, 15_000); } catch { setError("The browser could not use your microphone. Allow access in the address bar, then try again."); }
+  };
+  const voiceAll = () => run("all", async () => { try { for (const l of lines) if (!l.url) await store(l.id, await say(l), "generated"); } finally { setNote(null); } }, "All lines are voiced and saved");
+  const supported = p.languages.includes(language);
+  return <div className="grid gap-6 lg:grid-cols-[340px_1fr]"><div className="space-y-6"><Card className="space-y-4"><CardTitle>Voices and levels</CardTitle>
+      <Select label="Voice provider" hint={p.note} value={s.tts_provider} onChange={(tts_provider) => setS({ ...s, tts_provider })} options={Object.values(ttsProviders).map((x) => [x.id, x.label] as const)} />
+      <Slider label="Voices" min={0} max={1.5} step={0.05} value={s.voice_volume} format={pct} onChange={(v) => setS({ ...s, voice_volume: v })} /><Slider label="Music" min={0} max={1} step={0.05} value={s.music_volume} format={pct} onChange={(v) => setS({ ...s, music_volume: v })} /><Slider label="Sound effects" min={0} max={1} step={0.05} value={s.sfx_volume} format={pct} onChange={(v) => setS({ ...s, sfx_volume: v })} />
+      <div className="flex flex-wrap gap-2"><Button variant="primary" busy={busy === "save"} onClick={() => run("save", () => api("/api/automation", s, "PATCH"), "Saved for every future render")}>Save audio settings</Button><Button busy={busy === "test"} onClick={() => run("test", async () => { try { await p.prepare?.(setNote); await playPcm(await speak(s.tts_provider, { text: "Testing. If you can hear this, I deserve a raise.", voice: cast[0]?.voice ?? { kokoroVoice: "am_puck", geminiVoice: "Puck", pitch: 1, speed: 1 }, language: "en", tempo: 1 })); } finally { setNote(null); } }, `${p.label} is working`)}>Test provider</Button></div></Card>
+      <Card><CardTitle note="Synthesised by this app. No samples, nothing to license.">Sound library</CardTitle><p className="mb-2 text-sm font-medium">Music</p><div className="mb-4 flex flex-wrap gap-1.5">{MUSIC_MOODS.map((m) => <Chip key={m} onClick={() => void playPcm({ samples: synthMusic(m, 8, 7), sampleRate: 48000 })}>{nice(m)}</Chip>)}</div><p className="mb-2 text-sm font-medium">Effects</p><div className="flex flex-wrap gap-1.5">{SFX.map((x) => <Chip key={x} onClick={() => void playPcm({ samples: synthSfx(x), sampleRate: 48000 })}>{nice(x)}</Chip>)}</div></Card></div>
+    <div className="space-y-4">{note && <Notice>{note}</Notice>}{error && <Notice tone="error">{error}</Notice>}{done && <Notice tone="ok">{done}</Notice>}{lines.length > 0 && <Card><div className="flex flex-wrap items-start justify-between gap-3"><CardTitle note={locked ? "This episode is locked while it renders, uploads, or after publishing." : "Lines without a saved take are voiced automatically during rendering."}>Dialogue</CardTitle><Button busy={busy === "all"} disabled={locked || !supported || lines.every((l) => l.url)} onClick={voiceAll}>Voice all lines</Button></div>{!supported && <Notice tone="error" className="mb-3">{p.label} cannot speak this episode&apos;s language. Choose Gemini TTS or the babble voice.</Notice>}
+      <ul className="divide-y divide-line">{lines.map((l) => <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5"><div className="min-w-0 flex-1 basis-60"><p className="text-sm"><span className="font-semibold">{cast.find((c) => c.slug === l.character)?.name ?? l.character}</span> {l.text}</p><p className="text-xs text-dim">{l.source === "recorded" ? "Your recording" : l.source === "generated" ? "Saved voice" : "Not saved"}</p></div><div className="flex gap-1.5"><Button aria-label={`Play ${l.text}`} busy={busy === l.id} disabled={!supported && !l.url} onClick={() => hear(l)} className="px-2.5"><Play className="size-4" /></Button><Button aria-label={recording === l.id ? "Stop recording" : `Record ${l.text}`} disabled={locked || (recording !== null && recording !== l.id)} busy={busy === `${l.id}-rec`} variant={recording === l.id ? "primary" : "secondary"} onClick={() => record(l)} className="px-2.5">{recording === l.id ? <Square className="size-4" /> : <Mic className="size-4" />}</Button>{l.url && <Button aria-label={`Remove saved take of ${l.text}`} variant="ghost" disabled={locked} busy={busy === `${l.id}-del`} onClick={() => run(`${l.id}-del`, () => api(`/api/episodes/${episodeId}/audio`, { beatId: l.id }, "DELETE"))} className="px-2.5"><Trash2 className="size-4" /></Button>}</div></li>)}</ul></Card>}</div></div>;
+}
+const Chip = (p: React.ComponentProps<"button">) => <button type="button" {...p} className="rounded-md bg-raised px-2.5 py-1 text-xs text-dim hover:text-fg" />;

@@ -1,0 +1,42 @@
+// Real export test: renders complete episodes in a real browser and checks the files with ffprobe and ffmpeg.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { CHROME, openHarness, root } from "./lib.mjs";
+
+const args = process.argv.slice(2), only = args.find((a) => a.startsWith("--only="))?.slice(7);
+const out = `${root}/tests/output`; mkdirSync(out, { recursive: true });
+const CASES = [
+  { name: "chrome-babble", provider: "babble", seed: 0, path: "webcodecs", browser: CHROME },
+  { name: "chrome-kokoro", provider: "kokoro", seed: 1, path: "webcodecs", browser: CHROME },
+  // Forces the route used by browsers without an H.264 encoder: VP9/Opus WebM, then ffmpeg.wasm to H.264/AAC.
+  { name: "ffmpeg-fallback", provider: "babble", seed: 2, path: "ffmpeg", force: "ffmpeg", browser: CHROME },
+].filter((c) => !only || c.name === only);
+
+for (const c of CASES) {
+  if (!c.browser) { console.log(`\n${c.name}: SKIPPED, browser not installed`); continue; }
+  const h = await openHarness({ executablePath: c.browser });
+  try {
+    console.log(`\n${c.name}:`, (await h.page.evaluate(() => window.api.caps())).detail);
+    h.page.setDefaultTimeout(0);
+    const r = await h.page.evaluate(([s, p, f]) => window.api.produce(s, p, f), [c.seed, c.provider, c.force]);
+    const file = `${out}/${c.name}.mp4`; writeFileSync(file, Buffer.from(r.base64, "base64"));
+    const probe = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", file]));
+    const v = probe.streams.find((s) => s.codec_type === "video"), a = probe.streams.find((s) => s.codec_type === "audio");
+    assert.equal(r.path, c.path);
+    assert.equal(v.codec_name, "h264"); assert.equal(a.codec_name, "aac"); assert.match(probe.format.format_name, /mp4/);
+    assert.deepEqual([v.width, v.height], [1080, 1920]);
+    // 8-bit 4:2:0. Chrome emits full range, which is fine only when it is tagged as such.
+    assert.ok(v.pix_fmt === "yuv420p" || (v.pix_fmt === "yuvj420p" && v.color_range === "pc" && v.color_space === "bt709"), `pixel format ${v.pix_fmt} ${v.color_range}`); assert.equal(v.r_frame_rate, "30/1");
+    const d = Number(probe.format.duration); assert.ok(d >= 30 && d <= 60.1, `duration ${d}`);
+    assert.ok(Math.abs(Number(v.duration) - Number(a.duration)) < 0.35, `A/V drift ${v.duration} ${a.duration}`);
+    // Decode every frame: proves the stream is intact, and that the picture is neither black nor frozen.
+    const dec = spawnSync("ffmpeg", ["-v", "info", "-i", file, "-vf", "blackdetect=d=0.5:pix_th=0.05,freezedetect=n=0.0005:d=2", "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8" });
+    assert.equal(dec.status, 0); assert.doesNotMatch(dec.stderr, /black_start|freeze_start|Error while decoding/);
+    const mean = Number(/mean_volume: (-?[\d.]+)/.exec(dec.stderr)[1]); assert.ok(mean > -32 && mean < -8, `mean volume ${mean} dB`);
+    // With music playing under everything, speech must still be clearly louder than a pause between lines.
+    const rms = (from, to) => Number(/mean_volume: (-?[\d.]+)/.exec(spawnSync("ffmpeg", ["-ss", String(from), "-t", String(to - from), "-i", file, "-vn", "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8" }).stderr)[1]);
+    const line = r.dialogue[1], tail = rms(r.duration - 0.5, r.duration); assert.ok(rms(line.start, line.end) > tail, "speech is where the timeline says it is");
+    console.log(`  PASS ${d.toFixed(1)}s, ${(r.report.sizeBytes / 1048576).toFixed(1)} MB, ${v.profile}, mean ${mean} dB, rendered in ${(r.ms / 1000).toFixed(0)}s via ${r.path}`);
+  } finally { await h.close(); }
+}

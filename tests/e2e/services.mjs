@@ -1,0 +1,102 @@
+// Local stand-ins for the outside world. Database, REST layer and auth are the real Supabase components in Docker.
+import { execFileSync } from "node:child_process";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { createServer as createVite } from "vite";
+
+export const root = path.resolve(import.meta.dirname, "../..");
+const P = { rest: 55492, auth: 55493, api: 55494, google: 55495 }, NET = "127.0.0.1", JWT = "e2e-secret-e2e-secret-e2e-secret-e2e-secret";
+const docker = (...a) => execFileSync("docker", a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const NET_NAME = "cartoon-e2e";
+const NAMES = ["cartoon-e2e-auth", "cartoon-e2e-rest", "cartoon-e2e-pg"];
+export const stopContainers = () => { for (const n of NAMES) try { docker("rm", "-f", "-v", n); } catch {} try { docker("network", "rm", NET_NAME); } catch {} };
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const jwt = (role) => { const body = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ role, iss: "e2e", iat: 1700000000, exp: 2000000000 })}`; return `${body}.${createHmac("sha256", JWT).update(body).digest("base64url")}`; };
+export const keys = { anon: jwt("anon"), service: jwt("service_role"), url: `http://${NET}:${P.api}`, google: `http://${NET}:${P.google}` };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(what, fn, ms = 60_000) { const end = Date.now() + ms; for (;;) { try { if (await fn()) return; } catch {} if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`); await sleep(300); } }
+export const sql = (q) => execFileSync("docker", ["exec", "-i", NAMES[2], "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-qtA"], { input: q, encoding: "utf8" }).trim();
+
+export async function startSupabase() {
+  stopContainers(); docker("network", "create", NET_NAME);
+  docker("run", "-d", "--name", NAMES[2], "--network", NET_NAME, "--tmpfs", "/var/lib/postgresql/data", "-e", "POSTGRES_PASSWORD=pw", "postgres:16-alpine");
+  await until("Postgres", () => { docker("exec", NAMES[2], "pg_isready", "-U", "postgres", "-h", "127.0.0.1"); return true; });
+  sql(`create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls; create role authenticator login password 'pw' noinherit; grant anon, authenticated, service_role to authenticator;
+       create role supabase_auth_admin login password 'pw' createrole; create schema auth authorization supabase_auth_admin; alter role supabase_auth_admin set search_path = auth; grant create on database postgres to supabase_auth_admin;
+       grant usage on schema auth to anon, authenticated, service_role; create schema storage; create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);`);
+  docker("run", "-d", "--name", NAMES[0], "--network", NET_NAME, "-p", `${NET}:${P.auth}:9999`, "-e", "GOTRUE_API_HOST=0.0.0.0", "-e", "GOTRUE_API_PORT=9999", "-e", `API_EXTERNAL_URL=${keys.url}/auth/v1`, "-e", "GOTRUE_DB_DRIVER=postgres", "-e", `GOTRUE_DB_DATABASE_URL=postgres://supabase_auth_admin:pw@${NAMES[2]}:5432/postgres?sslmode=disable`,
+    "-e", "GOTRUE_SITE_URL=http://localhost:3111", "-e", `GOTRUE_JWT_SECRET=${JWT}`, "-e", "GOTRUE_JWT_AUD=authenticated", "-e", "GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated", "-e", "GOTRUE_JWT_ADMIN_ROLES=service_role", "-e", "GOTRUE_MAILER_AUTOCONFIRM=true", "-e", "GOTRUE_EXTERNAL_EMAIL_ENABLED=true", "supabase/gotrue:v2.200.0");
+  await until("Supabase Auth", async () => (await fetch(`http://${NET}:${P.auth}/health`)).ok);
+  for (const f of readdirSync(path.join(root, "supabase/migrations")).sort()) sql(readFileSync(path.join(root, "supabase/migrations", f), "utf8"));
+  docker("run", "-d", "--name", NAMES[1], "--network", NET_NAME, "-p", `${NET}:${P.rest}:3000`, "-e", `PGRST_DB_URI=postgres://authenticator:pw@${NAMES[2]}:5432/postgres`, "-e", "PGRST_DB_SCHEMAS=public", "-e", "PGRST_DB_ANON_ROLE=anon", "-e", `PGRST_JWT_SECRET=${JWT}`, "postgrest/postgrest:v16.8");
+  await until("PostgREST", async () => (await fetch(`http://${NET}:${P.rest}/`)).status < 500);
+}
+
+const read = async (req) => { const c = []; for await (const x of req) c.push(x); return Buffer.concat(c); };
+const json = (res, code, body, h = {}) => { res.writeHead(code, { "content-type": "application/json", ...h }); res.end(JSON.stringify(body)); };
+const listen = (port, fn) => new Promise((r) => { const s = http.createServer((q, a) => fn(q, a).catch((e) => { console.error("[stand-in]", e); a.destroy(); })); s.listen(port, NET, () => r(s)); });
+
+/** Routes like Supabase's gateway, with an in-memory implementation of the signed-URL storage API. */
+export async function startGateway() {
+  const files = new Map(), tokens = new Map(), sign = (p, use) => { const t = randomBytes(12).toString("hex"); tokens.set(t, `${use}:${p}`); return t; };
+  const server = await listen(P.api, async (req, res) => {
+    const u = new URL(req.url, keys.url), cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*", "access-control-expose-headers": "*" };
+    if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
+    for (const [prefix, port] of [["/rest/v1", P.rest], ["/auth/v1", P.auth]]) if (u.pathname.startsWith(prefix)) {
+      const headers = { ...req.headers, host: `${NET}:${port}` }; if (prefix === "/rest/v1" && !headers.authorization) headers.authorization = `Bearer ${headers.apikey}`;
+      return void req.pipe(http.request({ host: NET, port, path: u.pathname.slice(prefix.length) + u.search, method: req.method, headers }, (r) => { res.writeHead(r.statusCode, { ...r.headers, ...cors }); r.pipe(res); }));
+    }
+    const p = decodeURIComponent(u.pathname.replace("/storage/v1", "")), admin = req.headers.authorization === `Bearer ${keys.service}` || req.headers.apikey === keys.service, tok = tokens.get(u.searchParams.get("token")), deny = () => json(res, 400, { error: "Unauthorized", message: "Unauthorized", statusCode: "403" }, cors);
+    let m;
+    if ((m = /^\/object\/upload\/sign\/(.+)$/.exec(p))) { if (req.method === "POST") return admin ? json(res, 200, { url: `/object/upload/sign/${m[1]}?token=${sign(m[1], "put")}` }) : deny(); if (tok !== `put:${m[1]}`) return deny(); files.set(m[1], { body: await read(req), type: req.headers["content-type"] }); return json(res, 200, { Key: m[1] }, cors); }
+    if (req.method === "GET" && (m = /^\/object\/sign\/(.+)$/.exec(p))) {
+      const f = files.get(m[1]); if (tok !== `get:${m[1]}` || !f) return deny(); const r = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? ""), a = r ? +r[1] : 0, b = r && r[2] ? Math.min(+r[2], f.body.length - 1) : f.body.length - 1;
+      res.writeHead(r ? 206 : 200, { ...cors, "content-type": f.type, "accept-ranges": "bytes", "content-length": b - a + 1, ...(r ? { "content-range": `bytes ${a}-${b}/${f.body.length}` } : {}) }); return res.end(f.body.subarray(a, b + 1));
+    }
+    if (!admin) return deny();
+    if (req.method === "POST" && (m = /^\/object\/sign\/([^/]+)$/.exec(p))) return json(res, 200, JSON.parse(await read(req)).paths.map((x) => files.has(`${m[1]}/${x}`) ? { path: x, error: null, signedURL: `/object/sign/${m[1]}/${x}?token=${sign(`${m[1]}/${x}`, "get")}` } : { path: x, error: "Either the object does not exist or you do not have access to it", signedURL: null }));
+    if (req.method === "POST" && (m = /^\/object\/sign\/(.+)$/.exec(p))) return files.has(m[1]) ? json(res, 200, { signedURL: `/object/sign/${m[1]}?token=${sign(m[1], "get")}` }) : json(res, 400, { error: "not_found", message: "Object not found", statusCode: "404" });
+    if (req.method === "DELETE" && (m = /^\/object\/([^/]+)$/.exec(p))) { const gone = JSON.parse(await read(req)).prefixes.filter((x) => files.delete(`${m[1]}/${x}`)); return json(res, 200, gone.map((name) => ({ name }))); }
+    json(res, 404, { message: `No route ${req.method} ${p}` }, cors);
+  });
+  return { files, close: () => server.close() };
+}
+
+/** Google OAuth, YouTube Data API with a strict resumable-upload protocol and injected faults, and a Gemini chat endpoint. */
+export async function startGoogle() {
+  const vite = await createVite({ root, configFile: false, logLevel: "error", server: { middlewareMode: true }, appType: "custom", resolve: { alias: { "@": path.join(root, "src") } }, cacheDir: path.join(root, "node_modules/.vite-e2e") });
+  const { mockStory, MOCK_TEMPLATES } = await vite.ssrLoadModule("/src/core/mock-stories.ts"), { PRESET_CHARACTERS } = await vite.ssrLoadModule("/src/core/characters.ts");
+  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, seed: 0 };
+  const server = await listen(P.google, async (req, res) => {
+    const u = new URL(req.url, keys.google), body = await read(req); s.log.push(`${req.method} ${u.pathname}`);
+    if (u.pathname === "/o/oauth2/v2/auth") { res.writeHead(302, { location: `${u.searchParams.get("redirect_uri")}?${new URLSearchParams({ code: "code-1", state: u.searchParams.get("state") })}` }); return res.end(); }
+    if (u.pathname === "/token") { const f = new URLSearchParams(body.toString()); if (f.get("client_secret") !== "e2e-google-secret") return json(res, 401, { error: "invalid_client" }); if (f.get("grant_type") === "authorization_code") return json(res, 200, { access_token: "at", refresh_token: "rt-super-secret", scope: "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly" }); return !s.revoked && f.get("refresh_token") === "rt-super-secret" ? json(res, 200, { access_token: "at" }) : json(res, 400, { error: "invalid_grant" }); }
+    if (u.pathname === "/revoke") return json(res, 200, {});
+    if (u.pathname === "/v1beta/openai/chat/completions") {
+      if (req.headers.authorization !== "Bearer e2e-gemini-key") return json(res, 400, [{ error: { message: "API key not valid" } }]); s.chat++;
+      const msg = JSON.parse(body).messages; if (!msg[0].content.includes("direct 2D cartoon")) return json(res, 200, { choices: [{ message: { content: '{"ok":true}' } }] });
+      if (s.brokenDrafts-- > 0) return json(res, 200, { choices: [{ message: { content: '{"title":"Half a story"}' } }] });
+      const ask = msg.find((m) => m.role === "user").content, cast = PRESET_CHARACTERS.filter((c) => ask.includes(`- ${c.slug} `)), category = /category value "(\w+)"/.exec(ask)[1], n = s.seed++ % MOCK_TEMPLATES.length;
+      const story = { ...MOCK_TEMPLATES[n]([cast[0], cast[1]], {}), category, language: "en", durationSec: 40, characters: [cast[0].slug, cast[1].slug] }; void mockStory;
+      return json(res, 200, { choices: [{ message: { content: "```json\n" + JSON.stringify(story) + "\n```" } }] });
+    }
+    if (req.headers.authorization !== "Bearer at") return json(res, 401, { error: { message: "Invalid Credentials", errors: [{ reason: "authError" }] } });
+    if (u.pathname === "/youtube/v3/channels") return json(res, 200, { items: [{ id: "UC1", snippet: { title: "Test Toons", thumbnails: {} }, contentDetails: { relatedPlaylists: { uploads: "UU1" } } }] });
+    if (u.pathname === "/youtube/v3/playlistItems") return json(res, 200, { items: s.videos.map((v) => ({ snippet: { title: v.snippet.title, publishedAt: v.at }, contentDetails: { videoId: v.id } })) });
+    if (u.pathname === "/youtube/v3/videos") return json(res, 200, { items: s.videos.filter((v) => u.searchParams.get("id").split(",").includes(v.id)).map((v) => ({ id: v.id, status: { ...v.status, uploadStatus: "processed" }, snippet: v.snippet })) });
+    if (u.pathname === "/upload/youtube/v3/videos" && req.method === "POST") { const id = randomBytes(6).toString("hex"); s.sessions.set(id, { meta: JSON.parse(body), total: +req.headers["x-upload-content-length"], got: Buffer.alloc(0), video: null }); res.writeHead(200, { location: `${keys.google}/upload/youtube/v3/videos?upload_id=${id}` }); return res.end(); }
+    if (u.pathname === "/upload/youtube/v3/videos" && req.method === "PUT") {
+      const x = s.sessions.get(u.searchParams.get("upload_id")); if (!x) return json(res, 404, {}); const range = req.headers["content-range"], more = () => { res.writeHead(308, x.got.length ? { range: `bytes=0-${x.got.length - 1}` } : {}); res.end(); };
+      if (range.startsWith("bytes */")) return x.video ? json(res, 200, x.video) : more();
+      const fault = s.faults.shift(); if (fault === "503") return json(res, 503, { error: { message: "Backend Error" } });
+      const [, a, b, total] = /bytes (\d+)-(\d+)\/(\d+)/.exec(range).map(Number); if (a !== x.got.length || b - a + 1 !== body.length || total !== x.total || (b + 1 !== total && body.length % 262144)) return json(res, 400, { error: { message: `Bad range ${range}` } });
+      x.got = Buffer.concat([x.got, body]); if (x.got.length < x.total) return more();
+      x.video = { id: `vid${s.videos.length + 1}`, at: new Date().toISOString(), ...x.meta, sha: createHash("sha256").update(x.got).digest("hex"), bytes: x.got.length }; s.videos.push(x.video);
+      if (fault === "lost-everything") { s.sessions.clear(); return req.socket.destroy(); } if (fault === "lost-reply") return req.socket.destroy(); return json(res, 200, x.video);
+    }
+    json(res, 404, { error: { message: `No route ${u.pathname}` } });
+  });
+  return { state: s, close: async () => { server.close(); await vite.close(); } };
+}

@@ -1,0 +1,34 @@
+import { z } from "zod";
+import { GEMINI_VOICES } from "@/core/characters";
+import { LANGUAGES } from "@/core/vocab";
+import { env } from "@/server/env";
+import { HttpError, route } from "@/server/http";
+import { geminiKey } from "@/server/services/ai";
+import { adminDb, must } from "@/server/supabase";
+
+export const maxDuration = 60;
+const body = z.object({ text: z.string().min(1).max(200), voice: z.enum(GEMINI_VOICES), language: z.enum(LANGUAGES) });
+/** Proxies Gemini text to speech so the key stays on the server. Returns WAV. */
+export const POST = route({ allow: ["user", "worker"], body, rate: [120, 600] }, async ({ body: b, actor }) => {
+  const key = actor.kind === "user" ? await geminiKey(actor.userId) : env.aiKey("gemini") ?? (await workerKey());
+  if (!key) throw new HttpError(409, "Gemini TTS needs a Gemini API key. Add one on the AI Providers page.");
+  const style = b.language === "hi" ? "lively conversational Hindi" : b.language === "hinglish" ? "casual Hindi/Urdu written in Roman letters" : "a lively cartoon comedy tone";
+  const res = await fetch(`${env.googleApi() ?? "https://generativelanguage.googleapis.com"}/v1beta/interactions`, { method: "POST", signal: AbortSignal.timeout(50_000), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts", input: [{ type: "user_input", content: [{ type: "text", text: `Say in ${style}: ${b.text}` }] }], response_format: { type: "audio" }, generation_config: { speech_config: [{ voice: b.voice }] } }) });
+  const raw = await res.json().catch(() => null);
+  if (!res.ok) throw new HttpError(res.status === 429 ? 429 : 502, `Gemini TTS: ${res.status === 429 ? "the free-tier limit was reached. Try later or switch the voice provider." : String(raw?.error?.message ?? res.status).slice(0, 300)}`);
+  const audio = findAudio(raw); if (!audio) throw new HttpError(502, "Gemini TTS returned no audio");
+  return new Response(toWav(Buffer.from(audio.data, "base64"), audio.mime), { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
+});
+/** The worker renders for any account, so it uses the first saved Gemini key when the environment has none. */
+async function workerKey() { const r = must(await adminDb().from("ai_providers").select("user_id").eq("kind", "gemini").eq("has_key", true).limit(1))[0]; return r ? geminiKey(r.user_id) : null; }
+
+/** Finds the audio part wherever it sits in the reply, since this API is still in beta. */
+function findAudio(v: unknown): { data: string; mime: string } | null {
+  if (!v || typeof v !== "object") return null; const o = v as Record<string, unknown>, mime = o.mime_type ?? o.mimeType;
+  if (typeof o.data === "string" && o.data.length > 200 && (o.type === "audio" || (typeof mime === "string" && mime.startsWith("audio/")))) return { data: o.data, mime: typeof mime === "string" ? mime : "audio/wav" };
+  for (const c of Object.values(o)) { const hit = findAudio(c); if (hit) return hit; } return null;
+}
+function toWav(b: Buffer, mime: string): Uint8Array<ArrayBuffer> {
+  if (b.subarray(0, 4).toString() === "RIFF") return new Uint8Array(b); const rate = Number(/rate=(\d+)/.exec(mime)?.[1] ?? 24000), h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + b.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(b.length, 40); return new Uint8Array(Buffer.concat([h, b]));
+}

@@ -1,0 +1,123 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import type { CastMember } from "@/core/characters";
+import { metadataFromStory, normalizeMetadata, type VideoMetadata } from "@/core/metadata";
+import { beatId, checkStory, storySchema, type Story } from "@/core/story";
+import { canTransition, type EpisodeStatus } from "@/core/status";
+import { CATEGORIES, type Category, type Language } from "@/core/vocab";
+import type { EpisodeRow } from "../db/types";
+import { writeStory } from "../ai/write-story";
+import { HttpError } from "../http";
+import { adminDb, isDuplicate, must, ok } from "../supabase";
+import { providersFor } from "./ai";
+import { getCast, getEpisode, getSettings, getStory, log, removeFiles, toCast } from "./common";
+
+export type NewEpisode = { category: Category | "mix"; language: Language; durationSec: number; characters: string[]; premise?: string | null; slot?: { date: string; publishAt: Date } };
+
+/** Compare-and-set on status: two requests racing on one episode cannot both win. */
+export async function transition(ep: EpisodeRow, to: EpisodeStatus, patch: Partial<EpisodeRow> = {}): Promise<EpisodeRow> {
+  if (!canTransition(ep.status, to)) throw new HttpError(409, `This episode is ${ep.status.replaceAll("_", " ")} and cannot move to ${to.replaceAll("_", " ")}`);
+  const rows = must(await adminDb().from("episodes").update({ error: null, failed_stage: null, ...patch, status: to }).eq("id", ep.id).eq("status", ep.status).select("*"));
+  if (!rows[0]) throw new HttpError(409, "This episode was just changed elsewhere. Reload and try again.");
+  return rows[0];
+}
+
+/** Returns null when a scheduled slot is already taken. */
+export async function createEpisode(userId: string, n: NewEpisode): Promise<EpisodeRow | null> {
+  let category = n.category;
+  if (category === "mix") {
+    const used = must(await adminDb().from("episodes").select("category").eq("user_id", userId).order("created_at", { ascending: false }).limit(CATEGORIES.length - 2)).map((e) => e.category);
+    const fresh = CATEGORIES.filter((c) => !used.includes(c)); category = fresh[Math.floor(Math.random() * fresh.length)]!;
+  }
+  try {
+    return must(await adminDb().from("episodes").insert({ user_id: userId, category, language: n.language, duration_sec: n.durationSec, premise: n.premise || null, requested_characters: n.characters, ...(n.slot ? { origin: "scheduled" as const, slot_date: n.slot.date, publish_at: n.slot.publishAt.toISOString() } : {}) }).select("*").single());
+  } catch (e) { if (n.slot && isDuplicate(e)) return null; throw e; }
+}
+
+export async function queueRender(ep: Pick<EpisodeRow, "id" | "user_id">) {
+  try { ok(await adminDb().from("generation_jobs").insert({ user_id: ep.user_id, episode_id: ep.id, kind: "render" })); } catch (e) { if (!isDuplicate(e)) throw e; }
+}
+async function cancelRender(episodeId: string) { ok(await adminDb().from("generation_jobs").update({ status: "failed", error: "Replaced by a newer request", lease_token: null, lease_until: null }).eq("episode_id", episodeId).eq("kind", "render").in("status", ["queued", "running"])); }
+
+/** Story stage: write, validate, store scenes, then queue the render. Never leaves the episode stuck. */
+export async function generateStory(userId: string, episodeId: string, deadline?: number): Promise<EpisodeRow> {
+  const db = adminDb();
+  let ep = await transition(await getEpisode(userId, episodeId), "generating"), jobId: string | null = null, stage: "story" | "scenes" = "story";
+  try {
+    jobId = must(await db.from("generation_jobs").insert({ user_id: userId, episode_id: ep.id, kind: "story", status: "running", stage, runner: "server", attempts: 1, max_attempts: 1, lease_until: new Date(Date.now() + 310_000).toISOString() }).select("id").single()).id;
+    const all = must(await db.from("characters").select("*").eq("user_id", userId).eq("active", true).order("created_at")).map(toCast);
+    const picked = ep.requested_characters.length ? all.filter((c) => ep.requested_characters.includes(c.slug)) : all;
+    if (picked.length < 2) throw new Error("Choose at least two active characters");
+    const recent = must(await db.from("episodes").select("title, summary").eq("user_id", userId).neq("id", ep.id).not("title", "is", null).order("created_at", { ascending: false }).limit(120)).map((e) => ({ title: e.title!, summary: e.summary ?? "" }));
+    const { providers, skipped } = await providersFor(userId);
+    for (const s of skipped) await log(userId, ep.id, "story", "warn", s);
+    const { story, provider } = await writeStory({
+      request: { category: ep.category as Category, language: ep.language, durationSec: ep.duration_sec, cast: picked, premise: ep.premise ?? undefined, recent, seed: ep.seed }, providers, deadline, log: (level, m) => log(userId, ep.id, "story", level, m),
+    });
+    stage = "scenes";
+    await saveStory(ep, story, picked);
+    ep = await transition(ep, "ready_to_render", { ai_provider: provider, metadata: metadataFromStory(story) });
+    ok(await db.from("generation_jobs").update({ status: "succeeded", progress: 1, stage }).eq("id", jobId));
+    await queueRender(ep);
+    await log(userId, ep.id, "scenes", "info", `Wrote "${story.title}" with ${provider}: ${story.scenes.length} scenes, ${story.scenes.flatMap((s) => s.beats).filter((b) => b.text).length} lines`);
+    return ep;
+  } catch (e) {
+    const message = (e as Error).message;
+    if (jobId) await db.from("generation_jobs").update({ status: "failed", error: message }).eq("id", jobId);
+    await db.from("episodes").update({ status: "failed", failed_stage: stage, error: message }).eq("id", ep.id).eq("status", "generating");
+    await log(userId, ep.id, stage, "error", message);
+    throw new HttpError(502, message);
+  }
+}
+
+async function saveStory(ep: EpisodeRow, story: Story, cast: CastMember[]) {
+  const db = adminDb(), { scenes, ...head } = story;
+  ok(await db.from("episode_scenes").upsert(scenes.map((s, idx) => ({ user_id: ep.user_id, episode_id: ep.id, idx, background: s.background, description: s.description, data: s })), { onConflict: "episode_id,idx" }));
+  ok(await db.from("episode_scenes").delete().eq("episode_id", ep.id).gte("idx", scenes.length));
+  ok(await db.from("episodes").update({ title: story.title, summary: story.summary, story: head, cast_snapshot: cast.filter((c) => story.characters.includes(c.slug)) }).eq("id", ep.id));
+}
+
+const EDITABLE: EpisodeStatus[] = ["ready_to_render", "awaiting_approval", "failed", "rejected"];
+/** Changes spoken lines. The old video no longer matches, so the episode goes back to the render queue. */
+export async function editLines(userId: string, id: string, lines: Record<string, string>): Promise<EpisodeRow> {
+  const ep = await getEpisode(userId, id), story = await getStory(ep);
+  if (!story || !EDITABLE.includes(ep.status)) throw new HttpError(409, "This episode cannot be edited right now");
+  story.scenes.forEach((s, si) => s.beats.forEach((b, bi) => { const t = lines[beatId(si, bi)]; if (t !== undefined && b.text) b.text = t.trim() || b.text; }));
+  const parsed = storySchema.safeParse(story); if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]!.message);
+  const cast = await getCast(ep), problems = checkStory(parsed.data, cast).filter((i) => /Script runs/.test(i.message)); if (problems[0]) throw new HttpError(400, problems[0].message);
+  await saveStory(ep, parsed.data, cast);
+  return requeue(userId, id);
+}
+export async function editMetadata(userId: string, id: string, m: VideoMetadata): Promise<void> {
+  const ep = await getEpisode(userId, id); if (["uploading", "published"].includes(ep.status)) throw new HttpError(409, "This video is already on its way to YouTube. Edit its details in YouTube Studio.");
+  ok(await adminDb().from("episodes").update({ metadata: normalizeMetadata(m) }).eq("id", id));
+}
+
+/** Sends an episode back to the start of the render stage with a clean set of attempts. */
+export async function requeue(userId: string, id: string): Promise<EpisodeRow> {
+  const ep = await getEpisode(userId, id); if (!ep.story) throw new HttpError(409, "This episode has no script yet");
+  await cancelRender(id);
+  const next = ep.status === "ready_to_render" ? ep : await transition(ep, "ready_to_render"); await queueRender(next); return next;
+}
+
+export async function reject(userId: string, id: string) { const ep = await getEpisode(userId, id); await cancelRender(id); await transition(ep, "rejected"); await log(userId, id, null, "info", "Rejected"); }
+
+export async function deleteEpisode(userId: string, id: string) {
+  const db = adminDb(), ep = await getEpisode(userId, id); if (["uploading", "generating", "rendering"].includes(ep.status)) throw new HttpError(409, "Wait for the current step to finish before deleting");
+  const files = [...must(await db.from("generated_assets").select("path").eq("episode_id", id).is("deleted_at", null)), ...must(await db.from("audio_assets").select("path").eq("episode_id", id))].map((f) => f.path);
+  await removeFiles(files); ok(await db.from("episodes").delete().eq("id", id).eq("user_id", userId));
+}
+
+/** Identifies the exact input of a synthesised line, so edited lines or voices are never played from an old take. */
+export const audioFingerprint = (text: string, member: CastMember, provider: string) => createHash("sha256").update(JSON.stringify([provider, text, member.voice])).digest("hex").slice(0, 32);
+
+/** Saved takes that still match the script. Recordings survive voice changes; generated takes do not. */
+export async function savedTakes(ep: EpisodeRow, story: Story, cast: CastMember[]) {
+  const provider = (await getSettings(ep.user_id)).tts_provider, rows = must(await adminDb().from("audio_assets").select("*").eq("episode_id", ep.id));
+  return rows.filter((r) => {
+    const m = /^s(\d+)b(\d+)$/.exec(r.beat_id)!, b = story.scenes[+m[1]!]?.beats[+m[2]!], member = cast.find((c) => c.slug === b?.character);
+    if (!b?.text || !member) return false;
+    return r.fingerprint === (r.source === "recorded" ? recordingFingerprint(b.text) : audioFingerprint(b.text, member, provider));
+  });
+}
+export const recordingFingerprint = (text: string) => createHash("sha256").update(`recorded:${text}`).digest("hex").slice(0, 32);

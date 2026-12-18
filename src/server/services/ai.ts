@@ -1,0 +1,42 @@
+import "server-only";
+import { AI_PRESETS, chatProvider, mockProvider, type AiProvider } from "../ai/providers";
+import type { AiProviderRow } from "../db/types";
+import { env } from "../env";
+import { getSecret } from "../secrets";
+import { adminDb, must } from "../supabase";
+
+const presetUrl = (kind: keyof typeof AI_PRESETS) => (kind === "gemini" && env.googleApi() ? `${env.googleApi()}/v1beta/openai` : AI_PRESETS[kind].baseUrl);
+
+export async function buildProvider(row: Pick<AiProviderRow, "id" | "user_id" | "kind" | "label" | "base_url" | "model" | "has_key">): Promise<AiProvider> {
+  if (row.kind === "mock") { if (env.isProduction()) throw new Error("The mock writer is disabled in production"); return mockProvider; }
+  const preset = row.kind === "openai_compatible" ? null : AI_PRESETS[row.kind];
+  const apiKey = (row.has_key ? await getSecret(row.user_id, "ai_api_key", row.id) : null) ?? (preset && row.kind !== "openai_compatible" ? env.aiKey(row.kind) ?? null : null);
+  if (!apiKey && preset) throw new Error(`${row.label} has no API key`);
+  return chatProvider({ label: row.label, baseUrl: row.kind === "openai_compatible" ? row.base_url! : presetUrl(row.kind), model: row.model, apiKey, extra: preset?.extra });
+}
+
+/** Gemini's main model is often "experiencing high demand" on the free tier. Its lighter model then takes over, with the same key. */
+const geminiBackup = (apiKey: string, label: string) => chatProvider({ label: `${label} (Flash-Lite backup)`, baseUrl: presetUrl("gemini"), model: AI_PRESETS.gemini.backupModel, apiKey, extra: AI_PRESETS.gemini.extra });
+
+/** Saved providers by priority. With none saved, keys in the server environment are used. */
+export async function providersFor(userId: string): Promise<{ providers: AiProvider[]; skipped: string[] }> {
+  const rows = must(await adminDb().from("ai_providers").select("*").eq("user_id", userId).eq("enabled", true).order("priority").order("created_at"));
+  const providers: AiProvider[] = [], skipped: string[] = [];
+  for (const r of rows) try {
+    providers.push(await buildProvider(r));
+    if (r.kind === "gemini" && r.model === AI_PRESETS.gemini.model) { const k = (r.has_key ? await getSecret(r.user_id, "ai_api_key", r.id) : null) ?? env.aiKey("gemini"); if (k) providers.push(geminiBackup(k, r.label)); }
+  } catch (e) { skipped.push((e as Error).message); }
+  if (!rows.length) for (const kind of ["gemini", "groq", "openrouter"] as const) {
+    const apiKey = env.aiKey(kind), p = AI_PRESETS[kind]; if (!apiKey) continue;
+    providers.push(chatProvider({ label: p.label, baseUrl: presetUrl(kind), model: p.model, apiKey, extra: p.extra }));
+    if (kind === "gemini") providers.push(geminiBackup(apiKey, p.label));
+  }
+  if (!providers.length && !env.isProduction()) providers.push(mockProvider);
+  return { providers, skipped };
+}
+
+/** Finds a Gemini key for text to speech: a saved provider first, then the environment. */
+export async function geminiKey(userId: string): Promise<string | null> {
+  for (const r of must(await adminDb().from("ai_providers").select("id").eq("user_id", userId).eq("kind", "gemini").eq("has_key", true))) { const k = await getSecret(userId, "ai_api_key", r.id); if (k) return k; }
+  return env.aiKey("gemini") ?? null;
+}

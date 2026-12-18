@@ -1,0 +1,13 @@
+import { z } from "zod";
+import { route, type Actor } from "@/server/http";
+import { dispatchWorker, runDaily } from "@/server/services/automation";
+import { adminDb, ok } from "@/server/supabase";
+
+export const maxDuration = 300;
+/** Called by the cloud renderer: reports its encoder check, then makes sure today's episode exists. */
+export const POST = route({ allow: ["worker"] as ("user" | "worker")[], body: z.object({ healthy: z.boolean(), detail: z.string().max(300) }) }, async ({ body }: { body: { healthy: boolean; detail: string }; actor: Actor }) => {
+  ok(await adminDb().from("worker_status").upsert({ name: "github-actions", healthy: body.healthy, detail: body.detail, last_seen_at: new Date().toISOString() }, { onConflict: "name" }));
+  return runDaily();
+});
+/** "Render in the cloud now" in the dashboard. */
+export const PUT = route({ rate: [6, 600] }, () => dispatchWorker());

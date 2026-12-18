@@ -1,0 +1,89 @@
+import { BlobSource } from "mediabunny";
+import type { CastMember } from "@/core/characters";
+import { beatId, type Story } from "@/core/story";
+import { buildTimeline, type Timeline } from "@/core/timeline";
+import { validateVideo, type VideoReport } from "@/core/validate-video";
+import { VIDEO } from "@/core/vocab";
+import { mixAudio, type MixLevels } from "./audio/mix";
+import { decodeAudio, durationOf, peakOf, type Pcm } from "./audio/pcm";
+import { speak, ttsProviders, type TtsProviderId } from "./audio/tts";
+import { encodeVideo, type ExportPath } from "./export/encode";
+import { envelopeOf, type Envelope } from "./lipsync";
+import type { RenderInput } from "./renderer";
+
+export type Stage = "audio" | "render" | "validation";
+export type Progress = { stage: Stage; fraction: number; note: string };
+export type VoiceTake = { pcm: Pcm; source: "saved" | "generated" };
+
+export type VoiceOptions = {
+  story: Story; cast: CastMember[]; provider: TtsProviderId;
+  /** Signed URLs of takes to reuse (recordings and earlier synthesis), by beat id. */
+  saved?: Record<string, string>;
+  onProgress?: (p: Progress) => void; signal?: AbortSignal;
+};
+
+const MAX_TEMPO = 1.25, MIN_TEMPO = 0.85;
+
+/** The script cannot fit 30 to 60 s. Retrying the same script would fail the same way. */
+export class LengthError extends Error { override name = "LengthError"; }
+
+/** Produces one clip per spoken line. If the episode misses 30 to 60 s, generated lines are re-read slightly faster or slower. */
+export async function prepareVoices(o: VoiceOptions): Promise<{ voices: Record<string, VoiceTake>; timeline: Timeline }> {
+  const provider = ttsProviders[o.provider];
+  if (!provider.languages.includes(o.story.language)) throw new Error(`${provider.label} cannot speak this episode's language. Choose another voice provider or record the lines.`);
+  const lines = o.story.scenes.flatMap((s, si) => s.beats.flatMap((b, bi) => (b.text ? [{ id: beatId(si, bi), text: b.text, character: b.character }] : [])));
+  const say = (fraction: number, note: string) => o.onProgress?.({ stage: "audio", fraction, note });
+  const voices: Record<string, VoiceTake> = {};
+  const run = async (tempo: number) => {
+    let i = 0;
+    for (const l of lines) {
+      if (o.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+      say(i++ / lines.length, `Voicing line ${i} of ${lines.length}`);
+      if (voices[l.id]?.source === "saved") continue;
+      const url = o.saved?.[l.id];
+      if (url && tempo === 1) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`A saved voice clip could not be loaded (${res.status})`);
+        voices[l.id] = { pcm: await decodeAudio(await res.arrayBuffer()), source: "saved" };
+        continue;
+      }
+      const member = o.cast.find((c) => c.slug === l.character);
+      if (!member) throw new Error(`Character "${l.character}" no longer exists`);
+      voices[l.id] = { pcm: await speak(o.provider, { text: l.text, voice: member.voice, language: o.story.language, tempo }), source: "generated" };
+      if (!voices[l.id]!.pcm.samples.length) throw new Error(`The voice provider returned silence for "${l.text}"`);
+    }
+  };
+  const needsModel = lines.some((l) => !o.saved?.[l.id]);
+  if (needsModel) await provider.prepare?.((note) => say(0, note));
+  await run(1);
+  const build = () => buildTimeline(o.story, Object.fromEntries(Object.entries(voices).map(([id, v]) => [id, durationOf(v.pcm)])));
+  let timeline = build();
+  if (timeline.fit !== "ok" && Object.values(voices).some((v) => v.source === "generated")) {
+    await provider.prepare?.(() => {});
+    await run(timeline.fit === "long" ? Math.min(MAX_TEMPO, (timeline.duration / (VIDEO.maxSec - 1)) * 1.05) : Math.max(MIN_TEMPO, (timeline.duration / (VIDEO.minSec + 1)) * 0.95));
+    timeline = build();
+  }
+  say(1, "Voices ready");
+  return { voices, timeline };
+}
+
+export type ProduceOptions = VoiceOptions & { title: string; seed: number; levels?: MixLevels; subtitles?: boolean; forcePath?: ExportPath };
+export type Produced = { blob: Blob; thumbnail: Blob; report: VideoReport; timeline: Timeline; voices: Record<string, VoiceTake>; path: ExportPath };
+
+export const envelopesFor = (voices: Record<string, VoiceTake>): Record<string, Envelope> => Object.fromEntries(Object.entries(voices).map(([id, v]) => [id, envelopeOf(v.pcm.samples, v.pcm.sampleRate)]));
+export const pcmFor = (voices: Record<string, VoiceTake>): Record<string, Pcm> => Object.fromEntries(Object.entries(voices).map(([id, v]) => [id, v.pcm]));
+
+/** Script in, verified MP4 out. The dashboard and the unattended worker both call this. */
+export async function produceEpisode(o: ProduceOptions): Promise<Produced> {
+  const { voices, timeline } = await prepareVoices(o);
+  if (timeline.fit !== "ok") throw new LengthError(`The episode is ${timeline.duration.toFixed(1)}s long but must be ${VIDEO.minSec} to ${VIDEO.maxSec}s. Edit the script or generate a new one.`);
+  const audio = await mixAudio(timeline, pcmFor(voices), o.seed, o.levels);
+  if (peakOf(audio.getChannelData(0)) < 0.01) throw new Error("The soundtrack is silent");
+  const input: RenderInput = { timeline, cast: o.cast, title: o.title, envelopes: envelopesFor(voices), subtitles: o.subtitles };
+  const { blob, path, thumbnail } = await encodeVideo({ input, audio, signal: o.signal, forcePath: o.forcePath, onProgress: (fraction, note) => o.onProgress?.({ stage: "render", fraction, note }) });
+  o.onProgress?.({ stage: "validation", fraction: 0.5, note: "Checking the finished file" });
+  const report = await validateVideo(new BlobSource(blob), blob.size);
+  if (!report.ok) throw new Error(`The rendered file failed validation: ${report.problems.join("; ")}`);
+  o.onProgress?.({ stage: "validation", fraction: 1, note: "Verified" });
+  return { blob, thumbnail, report, timeline, voices, path };
+}

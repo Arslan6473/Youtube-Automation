@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #100c16;
+  --color-panel: #19131f;
+  --color-raised: #221a2b;
+  --color-line: #34293f;
+  --color-fg: #f5f0e8;
+  --color-dim: #ada1b8;
+  --color-sun: #ffd60a;
+  --color-mint: #4fd1a5;
+  --color-sky: #74b9ff;
+  --color-coral: #ff7a66;
+  --font-sans: var(--font-geist), system-ui, sans-serif;
+  --font-display: var(--font-bricolage), var(--font-geist), sans-serif;
+}
+
+@layer base {
+  html { color-scheme: dark; background: var(--color-ink); }
+  body { font-family: var(--font-sans); color: var(--color-fg); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; }
+  button, select, summary, [role="button"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--color-sun); outline-offset: 2px; }
+  ::selection { background: var(--color-sun); color: var(--color-ink); }
+  input[type="range"] { accent-color: var(--color-sun); }
+}
+
+@layer components {
+  .field { @apply w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm text-fg placeholder:text-dim/60 disabled:opacity-50; }
+}
+
+@keyframes belt { to { background-position: 40px 0; } }
+.belt { background-image: repeating-linear-gradient(115deg, var(--color-sun) 0 10px, #d9b300 10px 20px); background-size: 40px 100%; animation: belt 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .belt { animation: none; } * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; } }
