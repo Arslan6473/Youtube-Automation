@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { bearerMatches, decrypt, encrypt, signState, verifyState } from "@/server/crypto";
+import { bearerMatches, decrypt, encrypt, isValidKey, signState, verifyState } from "@/server/crypto";
 import { findRecentUpload, nextQuotaReset, sendChunk, startUpload, uploadStatus, videoBody, CHUNK, type UploadSpec, type YoutubeError, type YtClient } from "@/server/youtube/api";
 import { consentUrl, exchangeCode, refreshAccessToken, SCOPES, type GoogleConfig } from "@/server/youtube/oauth";
 
 const KEY = randomBytes(32).toString("base64"), reply = (status: number, body: unknown = {}, headers: Record<string, string> = {}) => new Response(status === 308 ? null : JSON.stringify(body), { status, headers });
 describe("secret storage", () => {
   it("round-trips, never repeats, and hides the value", () => { const a = encrypt("token-ü", "u1:yt:", KEY); expect(decrypt(a, "u1:yt:", KEY)).toBe("token-ü"); expect(encrypt("token-ü", "u1:yt:", KEY)).not.toBe(a); expect(a).not.toContain("token"); });
-  it("refuses another user's context, another key, or edited data", () => { const a = encrypt("t", "u1", KEY), p = a.split("."); expect(() => decrypt(a, "u2", KEY)).toThrow(); expect(() => decrypt(a, "u1", randomBytes(32).toString("base64"))).toThrow(); expect(() => decrypt([p[0], p[1], p[2]!.slice(0, 6), p[3]].join("."), "u1", KEY)).toThrow(); expect(() => encrypt("t", "u1", "c2hvcnQ=")).toThrow(/32 bytes/); });
+  it("refuses another user's context, another key, or edited data", () => { const a = encrypt("t", "u1", KEY), p = a.split("."); expect(() => decrypt(a, "u2", KEY)).toThrow(); expect(() => decrypt(a, "u1", randomBytes(32).toString("base64"))).toThrow(); expect(() => decrypt([p[0], p[1], p[2]!.slice(0, 6), p[3]].join("."), "u1", KEY)).toThrow(); expect(() => encrypt("t", "u1", "c2hvcnQ=")).toThrow(/not a valid key/); });
+  it("accepts keys made with openssl in base64 or hex, and nothing else", () => { const raw = randomBytes(32); expect(isValidKey(raw.toString("base64"))).toBe(true); expect(isValidKey(raw.toString("hex"))).toBe(true); expect(isValidKey(` ${raw.toString("hex")}\n`)).toBe(true); for (const bad of [undefined, "", "my secret password", randomBytes(16).toString("base64")]) expect(isValidKey(bad)).toBe(false); const hex = raw.toString("hex"); expect(decrypt(encrypt("x", "c", hex), "c", raw.toString("base64"))).toBe("x"); });
   it("only accepts the exact bearer secret, and never an unset one", () => { const s = "a-long-enough-secret"; expect(bearerMatches(`Bearer ${s}`, s)).toBe(true); for (const h of [null, "", s, `Bearer ${s}x`, "Bearer undefined"]) expect(bearerMatches(h, s)).toBe(false); expect(bearerMatches("Bearer undefined", undefined)).toBe(false); expect(bearerMatches("Bearer ", "")).toBe(false); });
   it("binds OAuth state to the user, the browser and ten minutes", () => { const s = signState("u1", "n1", KEY, 0); expect(verifyState(s, "u1", "n1", KEY, 1000)).toBe(true); expect(verifyState(s, "u2", "n1", KEY, 1000)).toBe(false); expect(verifyState(s, "u1", "n2", KEY, 1000)).toBe(false); expect(verifyState(s, "u1", "n1", KEY, 601_000)).toBe(false); expect(verifyState("a.b", "u1", "n1", KEY)).toBe(false); });
 });

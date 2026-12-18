@@ -1,10 +1,15 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
+/** A setup mistake the owner can fix. Its message is shown in the app, because it contains no secret. */
+export class ConfigError extends Error { override name = "ConfigError"; }
+
+/** Accepts 32 bytes as base64 (openssl rand -base64 32) or as 64 hex characters (openssl rand -hex 32). */
 function keyFrom(encoded: string): Buffer {
-  const key = Buffer.from(encoded, "base64");
-  if (key.length !== 32) throw new Error("TOKEN_ENCRYPTION_KEY must be 32 bytes encoded as base64. Generate one with: openssl rand -base64 32");
+  const v = encoded.trim(), key = /^[0-9a-f]{64}$/i.test(v) ? Buffer.from(v, "hex") : Buffer.from(v, "base64");
+  if (key.length !== 32) throw new ConfigError("TOKEN_ENCRYPTION_KEY is not a valid key. In Vercel, set it to the output of: openssl rand -base64 32 (one line, no spaces), then redeploy.");
   return key;
 }
+export const isValidKey = (encoded: string | undefined) => { if (!encoded) return false; try { keyFrom(encoded); return true; } catch { return false; } };
 
 /** AES-256-GCM. `context` is authenticated, so a ciphertext copied to another user or purpose will not decrypt. */
 export function encrypt(plain: string, context: string, encodedKey: string): string {

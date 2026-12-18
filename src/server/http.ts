@@ -59,6 +59,7 @@ export function route<S extends z.ZodType | undefined = undefined, P = Record<st
 
 export function errorResponse(e: unknown, req: NextRequest): Response {
   if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
+  if ((e as Error)?.name === "ConfigError") { console.error(`[config] ${(e as Error).message}`); return NextResponse.json({ error: (e as Error).message }, { status: 500 }); }
   console.error(`[api] ${req.method} ${new URL(req.url).pathname}`, e);
   return NextResponse.json({ error: env.isProduction() ? "Something went wrong on the server. The details are in the server log." : String((e as Error)?.message ?? e) }, { status: 500 });
 }

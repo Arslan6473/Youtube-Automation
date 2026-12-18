@@ -1,7 +1,8 @@
 import "server-only";
+import { ConfigError, isValidKey } from "./crypto";
 
 const read = (...names: string[]) => { for (const n of names) { const v = process.env[n]?.trim(); if (v) return v; } return undefined; };
-const need = (label: string, ...names: string[]) => { const v = read(...names); if (!v) throw new Error(`Missing environment variable ${label}. See .env.example.`); return v; };
+const need = (label: string, ...names: string[]) => { const v = read(...names); if (!v) throw new ConfigError(`Missing environment variable ${label}. See .env.example.`); return v; };
 
 /** Read lazily so `next build` works without secrets and each feature reports exactly what it lacks. */
 export const env = {
@@ -24,6 +25,6 @@ export const env = {
 
 export const isConfigured = () => Boolean(read("NEXT_PUBLIC_SUPABASE_URL") && read("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY") && read("SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY"));
 export const featureStatus = () => ({
-  encryption: Boolean(read("TOKEN_ENCRYPTION_KEY")), google: Boolean(read("GOOGLE_CLIENT_ID") && read("GOOGLE_CLIENT_SECRET")), cron: Boolean(read("CRON_SECRET")),
+  encryption: isValidKey(read("TOKEN_ENCRYPTION_KEY")), google: Boolean(read("GOOGLE_CLIENT_ID") && read("GOOGLE_CLIENT_SECRET")), cron: Boolean(read("CRON_SECRET")),
   worker: Boolean(read("WORKER_SECRET")), dispatch: Boolean(read("GITHUB_REPO") && read("GITHUB_DISPATCH_TOKEN")), allowlist: Boolean(read("ALLOWED_EMAILS")),
 });
