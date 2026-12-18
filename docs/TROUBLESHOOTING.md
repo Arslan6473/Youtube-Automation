@@ -25,4 +25,4 @@ Every episode page has an **Activity** list with the exact error from each stage
 | Daily job did not run | Check `CRON_SECRET`, then **Cron Jobs** in Vercel. Hobby runs it at any time within the hour |
 | Cloud renderer "not ready" | Open the latest run under **Actions** in GitHub. A 401 means `WORKER_SECRET` differs between GitHub and Vercel |
 | Cloud renderer runs stopped | GitHub disables schedules in quiet public repositories. Enable the workflow again in **Actions** |
-| Storage is nearly full | Lower **Keep published files for**, or delete old episodes |
+| Storage is nearly full | Published videos are deleted from storage after upload. Lower **Keep rejected videos for**, or delete old episodes |

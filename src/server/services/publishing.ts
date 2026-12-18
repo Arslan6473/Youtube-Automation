@@ -45,6 +45,18 @@ async function finish(job: PublishingJobRow, video: VideoResource) {
   ok(await db.from("episodes").update({ status: "published", error: null, failed_stage: null }).eq("id", job.episode_id));
   await dropSecret(job.user_id, "upload_session", job.id);
   await log(job.user_id, job.episode_id, "upload", "info", `Uploaded to YouTube: ${video.id}`);
+  // A failed cleanup must not undo a successful upload. The daily job deletes anything left behind.
+  await freeStorage(job.user_id, job.episode_id).catch((e) => log(job.user_id, job.episode_id, "upload", "warn", `Could not delete the uploaded file from storage yet: ${(e as Error).message}`));
+}
+
+/** YouTube now holds the video, so storage keeps only the small thumbnail. The script stays in the database. */
+async function freeStorage(userId: string, episodeId: string) {
+  const db = adminDb(), video = must(await db.from("generated_assets").select("path").eq("episode_id", episodeId).eq("kind", "video").is("deleted_at", null)).map((a) => a.path);
+  const voices = must(await db.from("audio_assets").select("path").eq("episode_id", episodeId)).map((a) => a.path);
+  await removeFiles([...video, ...voices]);
+  if (video.length) ok(await db.from("generated_assets").update({ deleted_at: new Date().toISOString() }).in("path", video));
+  ok(await db.from("audio_assets").delete().eq("episode_id", episodeId));
+  ok(await db.from("episodes").update({ video_path: null }).eq("id", episodeId));
 }
 
 const MAX_ATTEMPTS = 6;
@@ -60,7 +72,7 @@ export async function publishStep(jobId: string, userId?: string): Promise<Publi
   try {
     const yt = await youtubeClient(job.user_id), ep = await getEpisode(job.user_id, job.episode_id);
     if (!ep.video_path) throw new YoutubeError("The rendered video is no longer in storage. Render it again.", "fatal");
-    const url = await signedUrl(ep.video_path, 600), metadata = ep.metadata ?? metadataFromStory((await getStory(ep))!);
+    const url = await signedUrl(ep.video_path, 600).catch(() => { throw new YoutubeError("The rendered video is no longer in storage. Render it again.", "fatal"); }), metadata = ep.metadata ?? metadataFromStory((await getStory(ep))!);
     let session: string | null = null, lost = false, total = job.bytes_total ?? 0, next = 0;
     try { session = await getSecret(job.user_id, "upload_session", job.id); } catch (e) { if (!(e instanceof SecretUnreadable)) throw e; lost = true; }
     if (session || lost) {
@@ -106,8 +118,13 @@ export async function reconcile(userId: string) {
   for (const j of jobs) { const v = found.get(j.youtube_video_id!); ok(await db.from("publishing_jobs").update({ actual_privacy: v?.status?.privacyStatus ?? "removed", youtube_status: v?.status?.rejectionReason ?? v?.status?.uploadStatus ?? null }).eq("id", j.id)); }
 }
 
-/** Frees storage: the free tier holds about 40 videos. YouTube keeps the published copy. */
+/** Frees storage from rejected episodes, and from any published file whose cleanup failed. */
 export async function applyRetention(userId: string, days: number) {
-  const db = adminDb(), cutoff = new Date(Date.now() - days * 86400_000).toISOString(), old = must(await db.from("episodes").select("id, video_path").eq("user_id", userId).in("status", ["published", "rejected"]).not("video_path", "is", null).lt("updated_at", cutoff).limit(50)); if (!old.length) return 0;
-  const files = old.map((e) => e.video_path!); await removeFiles(files); ok(await db.from("generated_assets").update({ deleted_at: new Date().toISOString() }).in("path", files)); ok(await db.from("episodes").update({ video_path: null }).in("id", old.map((e) => e.id))); return old.length;
+  const db = adminDb(), cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+  // Published: YouTube has the video, so the file goes at once. This also clears files published before this rule existed.
+  const published = must(await db.from("episodes").select("id").eq("user_id", userId).eq("status", "published").not("video_path", "is", null).limit(50));
+  for (const e of published) await freeStorage(userId, e.id);
+  const old = must(await db.from("episodes").select("id, video_path").eq("user_id", userId).eq("status", "rejected").not("video_path", "is", null).lt("updated_at", cutoff).limit(50)); if (!old.length) return published.length;
+  const files = old.map((e) => e.video_path!); await removeFiles(files); ok(await db.from("generated_assets").update({ deleted_at: new Date().toISOString() }).in("path", files)); ok(await db.from("episodes").update({ video_path: null }).in("id", old.map((e) => e.id))); return published.length + old.length;
 }
+

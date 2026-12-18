@@ -49,7 +49,7 @@ APP_URL=https://your-app.vercel.app WORKER_SECRET=... npm run worker
 
 - **Vercel Hobby** runs cron jobs once a day, at some point within the chosen hour. Exact release times come from YouTube's own scheduling, which needs public publishing. Check Vercel's terms for the Hobby plan before you earn money from the channel.
 - **GitHub Actions** is free for public repositories. Private ones get a monthly allowance. Scheduled runs can be late or skipped, and GitHub disables them in public repositories after 60 days without activity.
-- **Supabase Free** stores 1 GB, accepts files up to 50 MB and pauses projects after about a week without use. The daily job keeps it active. Published videos are deleted from storage after 7 days by default.
+- **Supabase Free** stores 1 GB, accepts files up to 50 MB and pauses projects after about a week without use. The daily job keeps it active. Videos are deleted from storage as soon as YouTube has them.
 - **YouTube** allows a project 100 uploads a day by default.
 - **AI free tiers** change without notice. Add two providers so one can take over.
 - **A Google AI Plus or Pro subscription does not include API use.** Create a free API key in [AI Studio](https://aistudio.google.com/apikey) instead.
