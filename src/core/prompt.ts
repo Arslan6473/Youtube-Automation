@@ -23,8 +23,12 @@ const LANGUAGE_RULES: Record<Language, string> = {
 const ENGINES = ["a tiny lie that snowballs", "taking an instruction too literally", "a role reversal", "a secret everyone already knows", "a negotiation over something worthless", "an expert who is clearly not an expert", "a plan that works too well", "a misunderstanding about one word", "a competition nobody asked for", "technology being too honest", "a rule enforced at the worst moment", "an apology that makes it worse"];
 const OBJECTS = ["a suspicious lunchbox", "the last samosa", "a phone at 1% battery", "a broken umbrella", "an unread group chat", "a discount coupon", "a wifi password", "a birthday cake", "a missing sock", "an elevator", "a houseplant", "a parking spot", "a smart speaker", "a gym membership", "a wedding invitation", "a remote control"];
 
+// YouTube refuses to monetize "characters put in the same situation over and over again with the same outcome",
+// so the kind of ending rotates as well as the premise.
+const ENDINGS = ["the troublemaker's plan works, for a completely wrong reason", "the sensible character is the one left embarrassed", "two rivals both lose to a third character", "a warm, kind moment followed by one last joke", "the problem solves itself and everyone takes the credit", "the smallest or quietest character wins", "the whole conflict turns out never to have been real", "the first line comes back as the punchline", "everyone gets exactly what they asked for, and regrets it", "the two rivals team up against something sillier"];
+
 export function pickSpark(seed: number) {
-  return { engine: ENGINES[seed % ENGINES.length]!, object: OBJECTS[Math.floor(seed / ENGINES.length) % OBJECTS.length]! };
+  return { engine: ENGINES[seed % ENGINES.length]!, object: OBJECTS[Math.floor(seed / ENGINES.length) % OBJECTS.length]!, ending: ENDINGS[Math.floor(seed / (ENGINES.length * OBJECTS.length)) % ENDINGS.length]! };
 }
 
 export function storyJsonSchema(): Record<string, unknown> {
@@ -45,6 +49,9 @@ COMEDY
 - The ending is a twist the audience did not see coming but that makes sense in hindsight. The last spoken line is the punchline.
 - Suitable for a broad audience: no slurs, sexual content, politics, religion, real people, brands or copyrighted characters. Never mock ethnicity, disability or body size.
 - The story must be original, not a known joke or meme.
+- Personalities are tendencies, not fixed outcomes. Who wins, who loses and how it ends must change from episode to episode. Never repeat the same character failing the same way as in the episodes listed as already published.
+- Nothing distressing: no one, especially a child or an animal, is hurt, in real danger, crying in pain or frightened for shock value. Slapstick stays harmless and cartoonish.
+- No real medical, legal, financial or political advice, and no character presented as a real expert on those subjects. Bad advice is only ever about silly everyday things.
 
 DIRECTION
 - Vertical frame. At most 3 characters visible at once. Give each a different position.
@@ -66,6 +73,7 @@ Category: ${CATEGORY_LABELS[r.category]} (category value "${r.category}")
 Language value: "${r.language}". ${LANGUAGE_RULES[r.language]}
 Target running time: ${r.durationSec} seconds, so about ${words} spoken words in total across 2 to 4 scenes.
 ${r.premise ? `Premise requested by the channel owner: ${r.premise}` : `Spark (use it loosely): ${spark.engine}, involving ${spark.object}.`}
+Kind of ending for this episode: ${spark.ending}.
 
 CAST. Use 2 or 3 of these, refer to them by slug, and stay true to their personalities:
 ${castText}

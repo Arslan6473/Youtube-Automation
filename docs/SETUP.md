@@ -68,6 +68,17 @@ Running it again on the same day does not create a second episode.
 
 Follow YouTube's rules on original content and on disclosing altered or synthetic content. Set **Made for kids** truthfully: it is a legal declaration.
 
+### Staying monetizable
+
+YouTube's "inauthentic content" policy refuses money to channels that look mass-produced: template stories with little variation, "characters put in the same situation over and over again with the same outcome", distressing or shock content, and AI personas giving health, legal, financial or political advice. The app is built around it:
+
+- Every story is new, and one too close to any of the last 120 episodes is refused and rewritten.
+- The premise, the object and the **kind of ending** rotate, so the same character does not fail the same way every day.
+- The story rules forbid distress, real danger, and real-world expert advice.
+- Uploads answer YouTube's altered or synthetic content question with **no**. YouTube lists fully animated videos as not needing that label, which is for realistic content that could pass for a real person, place or event.
+
+What only you can add: watch videos before or after they go out, delete weak ones, edit scripts, and record your own voice for some lines. The policy can change, so read YouTube's current [channel monetization policies](https://support.google.com/youtube/answer/1311392) before you apply.
+
 ## 6. Cloud renderer (optional)
 
 This lets episodes render while your computer is off, and unlocks automatic publishing.

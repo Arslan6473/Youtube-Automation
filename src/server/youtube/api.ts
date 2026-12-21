@@ -28,12 +28,15 @@ export async function myChannel(c: YtClient): Promise<{ id: string; title: strin
 
 export type UploadSpec = { metadata: VideoMetadata; privacy: "private" | "unlisted" | "public"; publishAt: string | null; madeForKids: boolean; language: string; sizeBytes: number };
 
-/** A future public video is uploaded as private with `publishAt`; YouTube releases it at that exact time. */
+/** A future public video is uploaded as private with `publishAt`; YouTube releases it at that exact time.
+ * `containsSyntheticMedia` is YouTube's "altered or synthetic content" question. It covers realistic content that could
+ * pass for a real person, place or event; YouTube lists fully animated videos as not needing it, so a cartoon answers no.
+ */
 export function videoBody(s: UploadSpec, now = Date.now()) {
   const scheduled = s.privacy === "public" && s.publishAt && Date.parse(s.publishAt) > now + 5 * 60_000;
   return {
     snippet: { title: s.metadata.title, description: fullDescription(s.metadata), tags: s.metadata.tags, categoryId: "23", defaultLanguage: s.language === "hi" ? "hi" : "en", defaultAudioLanguage: s.language === "en" ? "en" : "hi" },
-    status: { privacyStatus: scheduled ? "private" : s.privacy, ...(scheduled ? { publishAt: new Date(s.publishAt!).toISOString() } : {}), selfDeclaredMadeForKids: s.madeForKids, embeddable: true, license: "youtube" },
+    status: { privacyStatus: scheduled ? "private" : s.privacy, ...(scheduled ? { publishAt: new Date(s.publishAt!).toISOString() } : {}), selfDeclaredMadeForKids: s.madeForKids, containsSyntheticMedia: false, embeddable: true, license: "youtube" },
   };
 }
 

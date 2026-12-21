@@ -41,6 +41,11 @@ describe("prompt", () => {
     // Groq's free tier allows about 8,000 tokens a minute including the reply.
     expect((p.system.length + p.user.length) / 3.6).toBeLessThan(3800);
   });
+  it("rotates the kind of ending and sets content limits", () => {
+    expect(new Set(Array.from({ length: 200 }, (_, i) => pickSpark(i * 104729).ending)).size).toBeGreaterThan(6);
+    const p = buildStoryPrompt(request({}));
+    expect(p.user).toMatch(/Kind of ending for this episode: \S/); expect(p.system).toMatch(/not fixed outcomes/); expect(p.system).toMatch(/No real medical, legal, financial/);
+  });
   it("varies its spark", () => expect(new Set(Array.from({ length: 60 }, (_, i) => JSON.stringify(pickSpark(i * 7919)))).size).toBeGreaterThan(40));
   it("produces a schema object", () => expect(storyJsonSchema()).toMatchObject({ type: "object" }));
 });

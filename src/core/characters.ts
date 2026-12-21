@@ -61,7 +61,7 @@ const preset = (p: Omit<Preset, "active">): Preset => ({ ...p, active: true });
 
 export const PRESET_CHARACTERS: Preset[] = [
   preset({
-    slug: "bilal", name: "Bilal", personality: "Overconfident schemer who always has a genius shortcut that makes everything worse. Never admits fault.",
+    slug: "bilal", name: "Bilal", personality: "Overconfident schemer full of genius shortcuts. Sometimes they backfire, sometimes they work for the wrong reason. Never admits fault.",
     description: "Lanky guy in his twenties with spiky hair and an orange hoodie.",
     appearance: { species: "human", skinColor: "#c98d5f", hairStyle: "spiky", hairColor: "#2a1a14", outfit: "hoodie", topColor: "#f47b20", accentColor: "#ffd166", bottomColor: "#2f4b7c", shoeColor: "#f4f1ea", accessories: [], proportions: { height: 1.05, width: 0.9, head: 1, eyes: 1.05 } },
     voice: { kokoroVoice: "am_puck", geminiVoice: "Puck", pitch: 1.06, speed: 1.1 },
@@ -97,7 +97,7 @@ export const PRESET_CHARACTERS: Preset[] = [
     voice: { kokoroVoice: "bm_fable", geminiVoice: "Charon", pitch: 1.12, speed: 0.98 },
   }),
   preset({
-    slug: "captain_oops", name: "Captain Oops", personality: "Self-declared superhero with no powers and endless enthusiasm. Every rescue causes a bigger emergency.",
+    slug: "captain_oops", name: "Captain Oops", personality: "Self-declared superhero with no powers and endless enthusiasm. His rescues rarely go to plan, but now and then he saves the day by accident.",
     description: "Barrel-chested hero in a blue suit with a red cape.",
     appearance: { species: "human", skinColor: "#e8b58c", hairStyle: "side_part", hairColor: "#1f2430", outfit: "hero_suit", topColor: "#2463eb", accentColor: "#ffcf33", bottomColor: "#2463eb", shoeColor: "#d7263d", accessories: ["cape"], proportions: { height: 1.12, width: 1.22, head: 0.92, eyes: 0.95 } },
     voice: { kokoroVoice: "am_fenrir", geminiVoice: "Fenrir", pitch: 0.94, speed: 1.06 },
