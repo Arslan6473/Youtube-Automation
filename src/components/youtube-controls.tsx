@@ -9,7 +9,7 @@ export function YoutubeControls({ channelId, account, tested, configured, redire
   // This route answers with a redirect to Google, which the client router cannot follow.
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   const connect = () => { location.href = `/api/youtube/connect?channel=${channelId}`; };
-  if (!configured) return <Notice>Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY first. Register this redirect URI in Google Cloud:<code className="mt-2 block break-all text-fg">{redirectUri}</code></Notice>;
+  if (!configured) return <Notice>Set TOKEN_ENCRYPTION_KEY, and either save this channel&apos;s Google API keys below or set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for shared keys. Register this redirect URI in Google Cloud:<code className="mt-2 block break-all text-fg">{redirectUri}</code></Notice>;
   if (!account) return <div className="space-y-3"><p className="text-sm text-dim">Connect once. The app asks for permission to upload videos and to read your channel name and video status.</p><Button variant="primary" className="w-full" onClick={connect}>Connect YouTube channel</Button></div>;
   return <div className="space-y-5"><div className="flex items-center gap-3">{account.thumbnail &&
       // eslint-disable-next-line @next/next/no-img-element -- remote avatar
