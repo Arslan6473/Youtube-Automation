@@ -4,7 +4,7 @@ import { metadataFromStory } from "@/core/metadata";
 import type { ChannelRow, PublishingJobRow, YoutubeAccountRow } from "../db/types";
 import { env } from "../env";
 import { HttpError } from "../http";
-import { dropSecret, getSecret, putSecret, SecretUnreadable } from "../secrets";
+import { addSecret, dropSecret, getSecret, putSecret, SecretUnreadable } from "../secrets";
 import { adminDb, isDuplicate, must, ok } from "../supabase";
 import { CHUNK, findRecentUpload, getVideos, nextQuotaReset, sendChunk, startUpload, uploadStatus, YoutubeError, type VideoResource, type YtClient } from "../youtube/api";
 import { GoogleAuthError, refreshAccessToken, type GoogleConfig } from "../youtube/oauth";
@@ -16,6 +16,8 @@ export async function googleConfig(channel: ChannelRow): Promise<GoogleConfig> {
   const secret = channel.google_client_id ? await getSecret(channel.user_id, "google_client_secret", channel.id) : null;
   return { clientId: secret ? channel.google_client_id! : env.googleClientId(), clientSecret: secret ?? env.googleClientSecret(), redirectUri: `${env.appUrl()}/api/youtube/callback`, base: env.googleApi() };
 }
+/** True while one of the channel's episodes is being uploaded. Its connection and keys must not change until it ends. */
+export async function uploadRunning(channelId: string): Promise<boolean> { return !!must(await adminDb().from("episodes").select("id").eq("channel_id", channelId).eq("status", "uploading").limit(1))[0]; }
 export async function getAccount(channelId: string): Promise<YoutubeAccountRow | null> { return must(await adminDb().from("youtube_accounts").select("*").eq("channel_id", channelId).limit(1))[0] ?? null; }
 
 /** The user's oldest channel. The upgrade gave it the YouTube connection that existed before channels. */
@@ -26,13 +28,15 @@ export async function dropLegacyToken(channel: ChannelRow) { if (await isOrigina
 /** The channel's YouTube refresh token. One saved before channels existed is moved under the original channel on first read; no other channel can take it. */
 export async function refreshToken(channel: ChannelRow): Promise<string | null> {
   const kind = "youtube_refresh_token" as const, owns = async () => (await isOriginalChannel(channel)) && (await getAccount(channel.id)) !== null;
-  return readOrAdopt({ get: (ref) => getSecret(channel.user_id, kind, ref), put: (ref, v) => putSecret(channel.user_id, kind, v, ref), drop: (ref) => dropSecret(channel.user_id, kind, ref) }, channel.id, await owns());
+  return readOrAdopt({ get: (ref) => getSecret(channel.user_id, kind, ref), put: (ref, v) => addSecret(channel.user_id, kind, v, ref), drop: (ref) => dropSecret(channel.user_id, kind, ref) }, channel.id, await owns());
 }
 
 export async function youtubeClient(channel: ChannelRow): Promise<YtClient> {
   const expire = () => adminDb().from("youtube_accounts").update({ status: "reauth_required" }).eq("channel_id", channel.id).then(ok);
   const refresh = await refreshToken(channel).catch(async (e) => { if (!(e instanceof SecretUnreadable)) throw e; await expire(); throw new YoutubeError("The saved YouTube connection can no longer be read. Reconnect your channel.", "auth"); }); if (!refresh) throw new YoutubeError("Connect your YouTube channel first", "auth");
-  try { return { accessToken: await refreshAccessToken(await googleConfig(channel), refresh), base: env.googleApi() }; }
+  // Keys that cannot be decrypted will not start working on a retry: the user has to enter them again.
+  const config = await googleConfig(channel).catch(async (e) => { if (!(e instanceof SecretUnreadable)) throw e; await expire(); throw new YoutubeError("This channel's Google API keys can no longer be read. Enter the channel's Google keys again on the YouTube Publishing page, then reconnect.", "auth"); });
+  try { return { accessToken: await refreshAccessToken(config, refresh), base: env.googleApi() }; }
   catch (e) { if (e instanceof GoogleAuthError && e.reconnect) { await expire(); throw new YoutubeError(e.message, "auth"); } throw new YoutubeError((e as Error).message, "retry"); }
 }
 

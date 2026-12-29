@@ -31,6 +31,16 @@ describe("per-channel secrets", () => {
     let reads = 0; const store = { get: async (ref: string) => (ref === "ch1" && reads++ > 0 ? "moved" : null), put: async () => {}, drop: async () => {} };
     expect(await readOrAdopt(store, "ch1", true)).toBe("moved");
   });
+  it("never puts the old token over one a reconnect just saved", async () => {
+    // The reconnect lands after the first read of the channel's row: the check right before the copy sees it.
+    const rows = new Map<string, string>([["", "expired"]]); let reads = 0;
+    const store = { get: async (ref: string) => { if (ref === "ch1" && reads++ === 0) { const v = rows.get("ch1") ?? null; rows.set("ch1", "fresh"); return v; } return rows.get(ref) ?? null; }, put: async (ref: string, v: string) => { if (!rows.has(ref)) rows.set(ref, v); }, drop: async (ref: string) => void rows.delete(ref) };
+    expect(await readOrAdopt(store, "ch1", true)).toBe("fresh"); expect(rows.get("ch1")).toBe("fresh");
+    // The reconnect lands between that check and the copy: the copy does not overwrite it, and the new token is returned.
+    const rows2 = new Map<string, string>([["", "expired"]]); let reads2 = 0;
+    const store2 = { get: async (ref: string) => { const v = rows2.get(ref) ?? null; if (ref === "ch1" && ++reads2 === 2) rows2.set("ch1", "fresh"); return v; }, put: async (ref: string, v: string) => { if (!rows2.has(ref)) rows2.set(ref, v); }, drop: async (ref: string) => void rows2.delete(ref) };
+    expect(await readOrAdopt(store2, "ch1", true)).toBe("fresh"); expect(rows2.get("ch1")).toBe("fresh"); expect(rows2.has("")).toBe(false);
+  });
 });
 
 describe("Google OAuth", () => {

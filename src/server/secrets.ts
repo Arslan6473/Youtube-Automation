@@ -11,6 +11,10 @@ const context = (userId: string, kind: SecretKind, ref: string) => `${userId}:${
 export async function putSecret(userId: string, kind: SecretKind, value: string, ref = "") {
   ok(await adminDb().from("user_secrets").upsert({ user_id: userId, kind, ref, ciphertext: encrypt(value, context(userId, kind, ref), env.encryptionKey()) }, { onConflict: "user_id,kind,ref" }));
 }
+/** Saves the secret only when the ref has no row yet; an existing secret is left as it is. */
+export async function addSecret(userId: string, kind: SecretKind, value: string, ref = "") {
+  ok(await adminDb().from("user_secrets").upsert({ user_id: userId, kind, ref, ciphertext: encrypt(value, context(userId, kind, ref), env.encryptionKey()) }, { onConflict: "user_id,kind,ref", ignoreDuplicates: true }));
+}
 export async function getSecret(userId: string, kind: SecretKind, ref = ""): Promise<string | null> {
   const row = must(await adminDb().from("user_secrets").select("ciphertext").eq("user_id", userId).eq("kind", kind).eq("ref", ref).limit(1))[0];
   if (!row) return null;
