@@ -22,6 +22,8 @@ alter table public.youtube_accounts add constraint youtube_accounts_youtube_chan
 alter table public.youtube_accounts add column channel_id uuid references public.channels (id) on delete cascade;
 update public.youtube_accounts y set channel_id = (select c.id from public.channels c where c.user_id = y.user_id order by c.created_at, c.id limit 1);
 alter table public.youtube_accounts alter column channel_id set not null;
+-- A channel that already has a YouTube connection is named after that YouTube channel (clipped to the 60-character limit); the rest keep 'My channel'.
+update public.channels c set name = left(btrim(y.channel_title), 60) from public.youtube_accounts y where y.channel_id = c.id and btrim(y.channel_title) <> '';
 alter table public.youtube_accounts add constraint youtube_accounts_channel_id_key unique (channel_id);
 
 -- Episodes belong to a channel; one scheduled episode per channel per day.

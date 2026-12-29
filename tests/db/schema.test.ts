@@ -52,11 +52,14 @@ describe("channels", () => {
   it("moves existing settings, connection and episodes onto a first channel", async () => {
     const old = await freshDb({ before: "20261229000000_channels.sql" });
     await old.exec(`update automation_settings set language='hinglish' where user_id='${A}';
-      insert into youtube_accounts (user_id, channel_id, channel_title) values ('${A}','UC1','T');
+      insert into youtube_accounts (user_id, channel_id, channel_title) values ('${A}','UC1',' Cocabora ${"x".repeat(70)}');
       insert into episodes (user_id, category, language, duration_sec) values ('${A}','office','en',40),('${A}','office','en',40)`);
     await old.migrate("20261229000000_channels.sql");
     const ch = (await old.query<{ id: string; language: string }>(`select id, language from channels where user_id='${A}'`)).rows;
     expect(ch).toHaveLength(1); expect(ch[0]!.language).toBe("hinglish");
+    // Named after the connected YouTube channel, clipped to 60 characters; an account with no connection keeps the default name.
+    expect((await old.query<{ name: string }>(`select name from channels where user_id='${A}'`)).rows[0]!.name).toBe(`Cocabora ${"x".repeat(51)}`);
+    expect((await old.query<{ name: string }>(`select name from channels where user_id='${B}'`)).rows.map((r) => r.name)).toEqual(["My channel"]);
     const yt = (await old.query<{ youtube_channel_id: string; channel_id: string }>("select youtube_channel_id, channel_id from youtube_accounts")).rows;
     expect(yt).toEqual([{ youtube_channel_id: "UC1", channel_id: ch[0]!.id }]);
     expect((await old.query<{ channel_id: string }>(`select channel_id from episodes where user_id='${A}'`)).rows.map((r) => r.channel_id)).toEqual([ch[0]!.id, ch[0]!.id]);
