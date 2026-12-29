@@ -31,13 +31,14 @@ const digest = (s: string) => createHash("sha256").update(s).digest();
 export const safeEqual = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 export const bearerMatches = (header: string | null, secret: string | undefined) => Boolean(secret && secret.length >= 16 && header && safeEqual(header, `Bearer ${secret}`));
 
-/** Short-lived signed value for the OAuth `state` parameter. */
-export function signState(userId: string, nonce: string, encodedKey: string, now = Date.now()): string {
-  const body = Buffer.from(JSON.stringify({ u: userId, n: nonce, e: now + 10 * 60_000 })).toString("base64url");
+/** Short-lived signed value for the OAuth `state` parameter. It carries the channel being connected, so the callback never trusts a cookie for that. */
+export function signState(userId: string, channelId: string, nonce: string, encodedKey: string, now = Date.now()): string {
+  const body = Buffer.from(JSON.stringify({ u: userId, c: channelId, n: nonce, e: now + 10 * 60_000 })).toString("base64url");
   return `${body}.${createHmac("sha256", keyFrom(encodedKey)).update(`oauth:${body}`).digest("base64url")}`;
 }
-export function verifyState(state: string, userId: string, nonce: string, encodedKey: string, now = Date.now()): boolean {
+/** The channel id that was signed, or null when the state is forged, for another user or browser, or expired. */
+export function verifyState(state: string, userId: string, nonce: string, encodedKey: string, now = Date.now()): string | null {
   const [body, mac] = state.split(".");
-  if (!body || !mac || !safeEqual(mac, createHmac("sha256", keyFrom(encodedKey)).update(`oauth:${body}`).digest("base64url"))) return false;
-  try { const p = JSON.parse(Buffer.from(body, "base64url").toString()); return p.u === userId && safeEqual(String(p.n), nonce) && p.e > now; } catch { return false; }
+  if (!body || !mac || !safeEqual(mac, createHmac("sha256", keyFrom(encodedKey)).update(`oauth:${body}`).digest("base64url"))) return null;
+  try { const p = JSON.parse(Buffer.from(body, "base64url").toString()); return p.u === userId && typeof p.c === "string" && safeEqual(String(p.n), nonce) && p.e > now ? p.c : null; } catch { return null; }
 }
