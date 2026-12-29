@@ -3,21 +3,21 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { A, B, as, freshDb } from "./pg";
 
 let db: PGlite;
-const ep = async (user: string, extra = "") => (await db.query<{ id: string }>(`insert into episodes (user_id, category, language, duration_sec${extra ? ", origin, slot_date" : ""}) values ('${user}','office','en',40${extra}) returning id`)).rows[0]!.id;
+const ep = async (user: string, extra = "", channel = `(select id from channels where user_id='${user}' limit 1)`) => (await db.query<{ id: string }>(`insert into episodes (user_id, channel_id, category, language, duration_sec${extra ? ", origin, slot_date" : ""}) values ('${user}',${channel},'office','en',40${extra}) returning id`)).rows[0]!.id;
 const job = async (user: string, e: string) => (await db.query<{ id: string }>(`insert into generation_jobs (user_id, episode_id, kind) values ('${user}','${e}','render') returning id`)).rows[0]!.id;
 beforeEach(async () => { db = await freshDb(); });
 
 describe("row level security", () => {
   it("creates a profile and settings for each new account", async () => {
     expect((await db.query("select * from profiles")).rows).toHaveLength(2);
-    expect((await db.query("select * from automation_settings where mode = 'approval' and enabled = false and privacy = 'private'")).rows).toHaveLength(2);
+    expect((await db.query("select * from channels where mode = 'approval' and enabled = false and privacy = 'private'")).rows).toHaveLength(2);
   });
   it("shows users only their own rows", async () => {
     await ep(A); const e = await ep(B); await job(B, e);
     await as(db, "authenticated", A, async () => {
       expect((await db.query("select * from episodes")).rows).toHaveLength(1);
       expect((await db.query("select * from generation_jobs")).rows).toHaveLength(0);
-      expect((await db.query("select * from automation_settings")).rows).toHaveLength(1);
+      expect((await db.query("select * from channels")).rows).toHaveLength(1);
       expect((await db.query("select * from profiles")).rows).toHaveLength(1);
     });
   });
@@ -36,7 +36,7 @@ describe("row level security", () => {
   it("stops users from forging pipeline state or calling job functions", async () => {
     const e = await ep(A);
     await as(db, "authenticated", A, async () => {
-      for (const q of [`update episodes set status='published' where id='${e}'`, `insert into publishing_jobs (user_id, episode_id) values ('${A}','${e}')`, "update automation_settings set mode='automatic'", "update youtube_accounts set public_enabled=true", "select claim_render_job('browser')", "select hit_rate_limit('x',1,1)", "select sweep_stale_jobs()"])
+      for (const q of [`update episodes set status='published' where id='${e}'`, `insert into publishing_jobs (user_id, episode_id) values ('${A}','${e}')`, "update channels set mode='automatic'", "update youtube_accounts set public_enabled=true", "select claim_render_job('browser')", "select hit_rate_limit('x',1,1)", "select sweep_stale_jobs()"])
         await expect(db.query(q), q).rejects.toThrow(/permission denied/);
     });
   });
@@ -48,10 +48,36 @@ describe("row level security", () => {
   });
 });
 
+describe("channels", () => {
+  it("moves existing settings, connection and episodes onto a first channel", async () => {
+    const old = await freshDb({ before: "20261229000000_channels.sql" });
+    await old.exec(`update automation_settings set language='hinglish' where user_id='${A}';
+      insert into youtube_accounts (user_id, channel_id, channel_title) values ('${A}','UC1','T');
+      insert into episodes (user_id, category, language, duration_sec) values ('${A}','office','en',40),('${A}','office','en',40)`);
+    await old.migrate("20261229000000_channels.sql");
+    const ch = (await old.query<{ id: string; language: string }>(`select id, language from channels where user_id='${A}'`)).rows;
+    expect(ch).toHaveLength(1); expect(ch[0]!.language).toBe("hinglish");
+    const yt = (await old.query<{ youtube_channel_id: string; channel_id: string }>("select youtube_channel_id, channel_id from youtube_accounts")).rows;
+    expect(yt).toEqual([{ youtube_channel_id: "UC1", channel_id: ch[0]!.id }]);
+    expect((await old.query<{ channel_id: string }>(`select channel_id from episodes where user_id='${A}'`)).rows.map((r) => r.channel_id)).toEqual([ch[0]!.id, ch[0]!.id]);
+  });
+  it("allows several channels per user, one scheduled episode per channel per day", async () => {
+    const c2 = (await db.query<{ id: string }>(`insert into channels (user_id, name, kind) values ('${A}','Tech','tech') returning id`)).rows[0]!.id;
+    await ep(A, ",'scheduled','2026-12-18'"); await ep(A, ",'scheduled','2026-12-18'", `'${c2}'`);
+    await expect(ep(A, ",'scheduled','2026-12-18'", `'${c2}'`)).rejects.toThrow(/one_scheduled_episode_per_channel_day/);
+  });
+  it("refuses one YouTube channel on two channels", async () => {
+    const c2 = (await db.query<{ id: string }>(`insert into channels (user_id) values ('${A}') returning id`)).rows[0]!.id;
+    const c1 = (await db.query<{ id: string }>(`select id from channels where user_id='${A}' and id<>'${c2}'`)).rows[0]!.id;
+    const yt = (c: string) => db.query(`insert into youtube_accounts (user_id, channel_id, youtube_channel_id, channel_title) values ('${A}','${c}','UC1','T')`);
+    await yt(c1); await expect(yt(c2)).rejects.toThrow(/youtube_channel_id/);
+  });
+});
+
 describe("duplicate prevention", () => {
-  it("allows one scheduled episode per user per day", async () => {
+  it("allows one scheduled episode per channel per day", async () => {
     await ep(A, ",'scheduled','2026-12-18'");
-    await expect(ep(A, ",'scheduled','2026-12-18'")).rejects.toThrow(/one_scheduled_episode_per_day/);
+    await expect(ep(A, ",'scheduled','2026-12-18'")).rejects.toThrow(/one_scheduled_episode_per_channel_day/);
     await ep(B, ",'scheduled','2026-12-18'"); await ep(A); await ep(A);
   });
   it("allows one open render job per episode", async () => {
