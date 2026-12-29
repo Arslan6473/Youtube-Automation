@@ -41,7 +41,7 @@ export async function runDaily(now = new Date(), budgetMs = 270_000, since = new
     results.push(result);
     if (attempted) { more = channels.slice(i + 1).some((c) => built(c.kind)); break; }
   }
-  if (more) return { created, uploadsFinished: 0, results, more };
+  if (more) return { created, uploadsFinished: 0, results, more, since };
   // Housekeeping must not hide a successful story, so each task fails on its own.
   const uploadsFinished = await resumeOpenUploads(deadline - 20_000).catch((e) => { console.error("[daily] uploads", e); return 0; });
   for (const s of must(await db.from("channels").select("*"))) {
@@ -49,5 +49,5 @@ export async function runDaily(now = new Date(), budgetMs = 270_000, since = new
     await applyRetention(s).catch((e) => console.error("[daily] retention", e));
     if (await getAccount(s.id)) await reconcile(s).catch((e) => console.error("[daily] reconcile", (e as Error).message));
   }
-  return { created, uploadsFinished, results, more };
+  return { created, uploadsFinished, results, more, since };
 }
