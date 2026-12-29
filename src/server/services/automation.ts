@@ -18,16 +18,18 @@ export async function dispatchWorker(): Promise<{ ok: boolean; message: string }
  * The daily job. It may run any number of times a day, from Vercel Cron and from the renderer: the unique slot
  * date means a day is only ever produced once, and a failed story is retried on the next run.
  */
-export async function runDaily(now = new Date(), budgetMs = 270_000) {
+export async function runDaily(now = new Date(), budgetMs = 270_000, since = new Date().toISOString()) {
   const db = adminDb(), deadline = Date.now() + budgetMs, results: string[] = []; let created = 0, more = false;
   ok(await db.rpc("sweep_stale_jobs", {}));
   // One story attempt per call keeps a call short; the caller repeats while `more` is true. Channels that waited longest go first.
-  const channels = must(await db.from("channels").select("*").eq("enabled", true).order("last_run_at", { nullsFirst: true }));
+  // `since` marks the start of the caller's run: a channel visited at or after it is done for this run, so repeated calls never revisit it.
+  const sinceMs = Date.parse(since), built = (k: string) => (BUILT_KINDS as readonly string[]).includes(k);
+  const channels = must(await db.from("channels").select("*").eq("enabled", true).order("last_run_at", { nullsFirst: true })).filter((c) => !c.last_run_at || Date.parse(c.last_run_at) < sinceMs);
   for (const [i, s] of channels.entries()) {
-    if (deadline - Date.now() < 60_000) { more = true; break; } // the next call continues with whoever waited longest
+    if (deadline - Date.now() < 60_000) { more = channels.slice(i).some((c) => built(c.kind)); break; } // the next call continues with whoever waited longest
     let result: string, attempted = false;
     try {
-      if (!(BUILT_KINDS as readonly string[]).includes(s.kind)) result = `${s.name}: ${s.kind} videos are not available yet`;
+      if (!built(s.kind)) result = `${s.name}: ${s.kind} videos are not available yet`;
       else {
         const slot = nextSlot(now, s.publish_time, s.timezone);
         let ep = await createEpisode(s.user_id, { channelId: s.id, category: s.category as Category | "mix", language: s.language, durationSec: s.duration_sec, characters: s.character_slugs, slot });
@@ -37,7 +39,7 @@ export async function runDaily(now = new Date(), budgetMs = 270_000) {
     } catch (e) { attempted = true; result = `${s.name}: Failed: ${(e as Error).message}`; }
     ok(await db.from("channels").update({ last_run_at: new Date().toISOString(), last_run_result: result.slice(0, 400) }).eq("id", s.id));
     results.push(result);
-    if (attempted) { more = i < channels.length - 1; break; }
+    if (attempted) { more = channels.slice(i + 1).some((c) => built(c.kind)); break; }
   }
   if (more) return { created, uploadsFinished: 0, results, more };
   // Housekeeping must not hide a successful story, so each task fails on its own.
