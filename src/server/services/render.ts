@@ -6,7 +6,7 @@ import type { GenerationJobRow } from "../db/types";
 import { HttpError, type Actor } from "../http";
 import { dropSecret } from "../secrets";
 import { adminDb, BUCKET, must, ok } from "../supabase";
-import { getCast, getEpisode, getSettings, getStory, log, remoteSize, removeFiles, signedUrl, signedUrls, workerHealth } from "./common";
+import { channelOf, getCast, getEpisode, getStory, log, remoteSize, removeFiles, signedUrl, signedUrls, workerHealth } from "./common";
 import { savedTakes } from "./episodes";
 import { enqueuePublish } from "./publishing";
 
@@ -17,7 +17,7 @@ export async function claimRender(actor: Actor, episodeId?: string) {
   const job = must(await db.rpc("claim_render_job", { p_runner: actor.kind === "worker" ? "worker" : "browser", p_user: actor.kind === "user" ? actor.userId : null, p_episode: episodeId ?? null }))[0];
   if (!job) return null;
   try {
-    const ep = await getEpisode(job.user_id, job.episode_id), story = await getStory(ep), cast = await getCast(ep), s = await getSettings(job.user_id);
+    const ep = await getEpisode(job.user_id, job.episode_id), story = await getStory(ep), cast = await getCast(ep), s = await channelOf(ep);
     if (!story) throw new Error("The script is missing");
     const missing = story.characters.filter((c) => !cast.some((m) => m.slug === c)); if (missing.length) throw new Error(`Missing characters: ${missing.join(", ")}`);
     const takes = await savedTakes(ep, story, cast), urls = await signedUrls(takes.map((t) => t.path));
@@ -66,9 +66,8 @@ export async function completeRender(actor: Actor, jobId: string, token: string)
   if (old.length) { await removeFiles(old).catch(() => {}); ok(await db.from("generated_assets").update({ deleted_at: new Date().toISOString() }).in("path", old)); }
   await log(job.user_id, job.episode_id, "validation", "info", `Verified MP4: H.264 ${report.width}x${report.height}, AAC, ${report.durationSec.toFixed(1)}s, ${(size / 1048576).toFixed(1)} MB`);
 
-  const s = await getSettings(job.user_id);
+  const ep = await getEpisode(job.user_id, job.episode_id), s = await channelOf(ep);
   if (s.enabled && s.mode === "automatic" && (await workerHealth()).ready) {
-    const ep = await getEpisode(job.user_id, job.episode_id);
     if (ep.origin === "scheduled") try { return { status: "uploading", publishingJobId: (await enqueuePublish(job.user_id, job.episode_id)).id }; } catch (e) { await log(job.user_id, job.episode_id, "upload", "error", `Could not publish automatically: ${(e as Error).message}`); }
   }
   return { status: "awaiting_approval", publishingJobId: null };

@@ -3,7 +3,7 @@ import { isTimeZone } from "@/core/schedule";
 import { CATEGORIES, LANGUAGES, VIDEO } from "@/core/vocab";
 import { ttsLanguages } from "@/core/tts-languages";
 import { HttpError, route } from "@/server/http";
-import { getSettings, workerHealth } from "@/server/services/common";
+import { currentChannel, workerHealth } from "@/server/services/common";
 import { getAccount } from "@/server/services/publishing";
 import { adminDb, ok } from "@/server/supabase";
 
@@ -13,13 +13,13 @@ const body = z.object({
   voice_volume: z.number().min(0).max(1.5), music_volume: z.number().min(0).max(1), sfx_volume: z.number().min(0).max(1), retention_days: z.number().int().min(1).max(60),
 }).partial();
 export const PATCH = route({ body }, async ({ body: b, actor }) => {
-  const next = { ...(await getSettings(actor.userId)), ...b };
+  const channel = await currentChannel(actor.userId), next = { ...channel, ...b };
   if (next.character_slugs.length === 1) throw new HttpError(400, "Choose at least two characters, or none to use everyone");
   if (!ttsLanguages[next.tts_provider].includes(next.language)) throw new HttpError(400, "The selected voice provider cannot speak this language. Choose Gemini TTS or the babble voice.");
   if (next.enabled && next.mode === "automatic") {
     const w = await workerHealth(); if (!w.ready) throw new HttpError(409, `Automatic mode needs a working cloud renderer. ${w.detail}.`);
-    if ((await getAccount(actor.userId))?.status !== "connected") throw new HttpError(409, "Connect your YouTube channel before turning on automatic mode");
+    if ((await getAccount(channel.id))?.status !== "connected") throw new HttpError(409, "Connect your YouTube channel before turning on automatic mode");
   }
-  if (b.privacy && b.privacy !== "private" && !(await getAccount(actor.userId))?.public_enabled) throw new HttpError(409, "Enable public publishing on the YouTube page first");
-  ok(await adminDb().from("automation_settings").update(b).eq("user_id", actor.userId));
+  if (b.privacy && b.privacy !== "private" && !(await getAccount(channel.id))?.public_enabled) throw new HttpError(409, "Enable public publishing on the YouTube page first");
+  ok(await adminDb().from("channels").update(b).eq("id", channel.id).eq("user_id", actor.userId));
 });

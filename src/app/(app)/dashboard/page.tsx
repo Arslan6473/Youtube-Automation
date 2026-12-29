@@ -8,17 +8,17 @@ import { Card, CardTitle, Empty, LinkButton, PageTitle, StatusPill } from "@/com
 import { cx } from "@/lib/cx";
 import { nextSlot } from "@/core/schedule";
 import { requirePage } from "@/server/page";
-import { signedUrls, workerHealth } from "@/server/services/common";
+import { currentChannel, signedUrls, workerHealth } from "@/server/services/common";
 import { must } from "@/server/supabase";
 
 export const metadata: Metadata = { title: "Dashboard" };
 const LINE: [string, EpisodeStatus[]][] = [["Writing", ["pending", "generating"]], ["To render", ["ready_to_render"]], ["Rendering", ["rendering"]], ["Your approval", ["awaiting_approval"]], ["Uploading", ["uploading"]], ["On YouTube", ["published"]]];
 
 export default async function Dashboard() {
-  const { db } = await requirePage();
-  const [statuses, latest, settings, yt, jobs, worker] = await Promise.all([
-    db.from("episodes").select("status").then(must), db.from("episodes").select("id, title, status, failed_stage, error, category, thumbnail_path, video_path, created_at, publish_at, slot_date").order("created_at", { ascending: false }).limit(6).then(must),
-    db.from("automation_settings").select("*").single().then(must), db.from("youtube_accounts").select("channel_title, status").limit(1).then(must), db.from("publishing_jobs").select("id, episode_id, status").in("status", ["queued", "uploading"]).then(must), workerHealth(),
+  const { db, user } = await requirePage(), settings = await currentChannel(user.id);
+  const [statuses, latest, yt, jobs, worker] = await Promise.all([
+    db.from("episodes").select("status").eq("channel_id", settings.id).then(must), db.from("episodes").select("id, title, status, failed_stage, error, category, thumbnail_path, video_path, created_at, publish_at, slot_date").eq("channel_id", settings.id).order("created_at", { ascending: false }).limit(6).then(must),
+    db.from("youtube_accounts").select("channel_title, status").eq("channel_id", settings.id).limit(1).then(must), db.from("publishing_jobs").select("id, episode_id, status").in("status", ["queued", "uploading"]).then(must), workerHealth(),
   ]);
   const count = (s: EpisodeStatus[]) => statuses.filter((e) => s.includes(e.status)).length, thumbs = await signedUrls(latest.flatMap((e) => e.thumbnail_path ?? [])), account = yt[0], connected = account?.status === "connected";
   const when = (d: string | Date) => new Intl.DateTimeFormat("en", { timeZone: settings.timezone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(d));

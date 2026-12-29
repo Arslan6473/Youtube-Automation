@@ -5,12 +5,14 @@ import { Card, CardTitle, Empty, Notice, PageTitle } from "@/components/ui";
 import { YoutubeControls } from "@/components/youtube-controls";
 import { env, featureStatus } from "@/server/env";
 import { requirePage } from "@/server/page";
+import { currentChannel } from "@/server/services/common";
 import { must } from "@/server/supabase";
 export const metadata: Metadata = { title: "YouTube Publishing" };
 const LABEL = { queued: "Queued", uploading: "Uploading", published: "Published", failed: "Failed" };
 export default async function Page({ searchParams }: { searchParams: Promise<{ error?: string; connected?: string }> }) {
-  const { db } = await requirePage(), q = await searchParams, f = featureStatus(), [account, jobs] = await Promise.all([db.from("youtube_accounts").select("*").limit(1).then(must).then((r) => r[0] ?? null), db.from("publishing_jobs").select("*").order("created_at", { ascending: false }).limit(50).then(must)]);
-  const titles = new Map(jobs.length ? must(await db.from("episodes").select("id, title").in("id", jobs.map((j) => j.episode_id))).map((e) => [e.id, e.title]) : []), tested = jobs.some((j) => j.status === "published" && account && j.published_at! >= account.created_at), day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }), today = jobs.filter((j) => j.published_at && day.format(new Date(j.published_at)) === day.format(new Date())).length;
+  const { db, user } = await requirePage(), channel = await currentChannel(user.id), q = await searchParams, f = featureStatus(), [account, all] = await Promise.all([db.from("youtube_accounts").select("*").eq("channel_id", channel.id).limit(1).then(must).then((r) => r[0] ?? null), db.from("publishing_jobs").select("*").order("created_at", { ascending: false }).limit(200).then(must)]);
+  // Upload jobs carry no channel, so they are matched to this channel through their episodes.
+  const titles = new Map(all.length ? must(await db.from("episodes").select("id, title").eq("channel_id", channel.id).in("id", [...new Set(all.map((j) => j.episode_id))])).map((e) => [e.id, e.title]) : []), jobs = all.filter((j) => titles.has(j.episode_id)).slice(0, 50), tested = jobs.some((j) => j.status === "published" && account && j.published_at! >= account.created_at), day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }), today = jobs.filter((j) => j.published_at && day.format(new Date(j.published_at)) === day.format(new Date())).length;
   const stuck = jobs.some((j) => j.privacy === "public" && j.actual_privacy === "private" && j.status === "published" && (!j.publish_at || new Date(j.publish_at) < new Date()));
   return <><AutoRefresh active={jobs.some((j) => j.status === "uploading")} /><PageTitle title="YouTube publishing">Videos upload straight from your storage to YouTube. Your Google credentials stay encrypted on the server.</PageTitle>
     {q.error && <Notice tone="error" className="mb-4">{q.error.slice(0, 300)}</Notice>}{q.connected && account && <Notice tone="ok" className="mb-4">Connected to {account.channel_title}</Notice>}

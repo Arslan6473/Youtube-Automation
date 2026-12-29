@@ -10,9 +10,9 @@ import { writeStory } from "../ai/write-story";
 import { HttpError } from "../http";
 import { adminDb, isDuplicate, must, ok } from "../supabase";
 import { providersFor } from "./ai";
-import { getCast, getEpisode, getSettings, getStory, log, removeFiles, toCast } from "./common";
+import { channelOf, getCast, getEpisode, getStory, log, removeFiles, toCast } from "./common";
 
-export type NewEpisode = { category: Category | "mix"; language: Language; durationSec: number; characters: string[]; premise?: string | null; slot?: { date: string; publishAt: Date } };
+export type NewEpisode = { channelId: string; category: Category | "mix"; language: Language; durationSec: number; characters: string[]; premise?: string | null; slot?: { date: string; publishAt: Date } };
 
 /** Compare-and-set on status: two requests racing on one episode cannot both win. */
 export async function transition(ep: EpisodeRow, to: EpisodeStatus, patch: Partial<EpisodeRow> = {}): Promise<EpisodeRow> {
@@ -26,11 +26,11 @@ export async function transition(ep: EpisodeRow, to: EpisodeStatus, patch: Parti
 export async function createEpisode(userId: string, n: NewEpisode): Promise<EpisodeRow | null> {
   let category = n.category;
   if (category === "mix") {
-    const used = must(await adminDb().from("episodes").select("category").eq("user_id", userId).order("created_at", { ascending: false }).limit(CATEGORIES.length - 2)).map((e) => e.category);
+    const used = must(await adminDb().from("episodes").select("category").eq("user_id", userId).eq("channel_id", n.channelId).order("created_at", { ascending: false }).limit(CATEGORIES.length - 2)).map((e) => e.category);
     const fresh = CATEGORIES.filter((c) => !used.includes(c)); category = fresh[Math.floor(Math.random() * fresh.length)]!;
   }
   try {
-    return must(await adminDb().from("episodes").insert({ user_id: userId, category, language: n.language, duration_sec: n.durationSec, premise: n.premise || null, requested_characters: n.characters, ...(n.slot ? { origin: "scheduled" as const, slot_date: n.slot.date, publish_at: n.slot.publishAt.toISOString() } : {}) }).select("*").single());
+    return must(await adminDb().from("episodes").insert({ user_id: userId, channel_id: n.channelId, category, language: n.language, duration_sec: n.durationSec, premise: n.premise || null, requested_characters: n.characters, ...(n.slot ? { origin: "scheduled" as const, slot_date: n.slot.date, publish_at: n.slot.publishAt.toISOString() } : {}) }).select("*").single());
   } catch (e) { if (n.slot && isDuplicate(e)) return null; throw e; }
 }
 
@@ -113,7 +113,7 @@ export const audioFingerprint = (text: string, member: CastMember, provider: str
 
 /** Saved takes that still match the script. Recordings survive voice changes; generated takes do not. */
 export async function savedTakes(ep: EpisodeRow, story: Story, cast: CastMember[]) {
-  const provider = (await getSettings(ep.user_id)).tts_provider, rows = must(await adminDb().from("audio_assets").select("*").eq("episode_id", ep.id));
+  const provider = (await channelOf(ep)).tts_provider, rows = must(await adminDb().from("audio_assets").select("*").eq("episode_id", ep.id));
   return rows.filter((r) => {
     const m = /^s(\d+)b(\d+)$/.exec(r.beat_id)!, b = story.scenes[+m[1]!]?.beats[+m[2]!], member = cast.find((c) => c.slug === b?.character);
     if (!b?.text || !member) return false;

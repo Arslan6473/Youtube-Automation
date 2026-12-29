@@ -1,3 +1,4 @@
+import type { ChannelKind } from "@/core/channels";
 import type { Appearance, CastMember, VoiceProfile } from "@/core/characters";
 import type { VideoMetadata } from "@/core/metadata";
 import type { EpisodeStatus, Stage } from "@/core/status";
@@ -17,7 +18,7 @@ export type AiKind = "gemini" | "groq" | "openrouter" | "openai_compatible" | "m
 
 export type CharacterRow = Owned & Stamps & { slug: string; name: string; personality: string; description: string; appearance: Appearance; voice: VoiceProfile; active: boolean };
 export type EpisodeRow = Owned & Stamps & {
-  status: EpisodeStatus; failed_stage: Stage | null; error: string | null; origin: "manual" | "scheduled"; slot_date: string | null; publish_at: string | null;
+  channel_id: string; status: EpisodeStatus; failed_stage: Stage | null; error: string | null; origin: "manual" | "scheduled"; slot_date: string | null; publish_at: string | null;
   category: string; language: Language; duration_sec: number; premise: string | null; requested_characters: string[]; title: string | null; summary: string | null;
   story: StoryHead | null; cast_snapshot: CastMember[] | null; metadata: VideoMetadata | null; ai_provider: string | null; seed: number;
   video_path: string | null; thumbnail_path: string | null; video_report: VideoReport | null; rendered_at: string | null; approved_at: string | null;
@@ -26,12 +27,12 @@ export type SceneRow = Owned & Stamps & { episode_id: string; idx: number; backg
 export type AssetRow = Owned & { episode_id: string; kind: "video" | "thumbnail"; path: string; mime: string; size_bytes: number; deleted_at: string | null; created_at: string };
 export type AudioRow = Owned & Stamps & { episode_id: string; beat_id: string; source: "generated" | "recorded"; provider: string | null; fingerprint: string; duration_sec: number; path: string };
 export type AiProviderRow = Owned & Stamps & { kind: AiKind; label: string; base_url: string | null; model: string; priority: number; enabled: boolean; has_key: boolean; last_test_at: string | null; last_test_ok: boolean | null; last_test_message: string | null };
-export type YoutubeAccountRow = Owned & Stamps & { channel_id: string; channel_title: string; thumbnail_url: string | null; status: "connected" | "reauth_required"; public_enabled: boolean };
+export type YoutubeAccountRow = Owned & Stamps & { channel_id: string; youtube_channel_id: string; channel_title: string; thumbnail_url: string | null; status: "connected" | "reauth_required"; public_enabled: boolean };
 export type PublishingJobRow = Owned & Stamps & { episode_id: string; status: "queued" | "uploading" | "published" | "failed"; privacy: Privacy; publish_at: string | null; bytes_total: number | null; bytes_sent: number; attempts: number; lease_until: string | null; error: string | null; youtube_video_id: string | null; youtube_url: string | null; actual_privacy: string | null; youtube_status: string | null; published_at: string | null };
 export type GenerationJobRow = Owned & Stamps & { episode_id: string; kind: "story" | "render"; status: "queued" | "running" | "succeeded" | "failed"; stage: string | null; progress: number; note: string | null; attempts: number; max_attempts: number; runner: string | null; lease_token: string | null; lease_until: string | null; error: string | null };
-export type AutomationRow = Owned & Stamps & { enabled: boolean; mode: "approval" | "automatic"; publish_time: string; timezone: string; category: string; language: Language; duration_sec: number; character_slugs: string[]; tts_provider: TtsProviderId; privacy: Privacy; made_for_kids: boolean; subtitles: boolean; voice_volume: number; music_volume: number; sfx_volume: number; retention_days: number; last_run_at: string | null; last_run_result: string | null };
+export type ChannelRow = Owned & Stamps & { name: string; kind: ChannelKind; google_client_id: string | null; enabled: boolean; mode: "approval" | "automatic"; publish_time: string; timezone: string; category: string; language: Language; duration_sec: number; character_slugs: string[]; tts_provider: TtsProviderId; privacy: Privacy; made_for_kids: boolean; subtitles: boolean; voice_volume: number; music_volume: number; sfx_volume: number; retention_days: number; last_run_at: string | null; last_run_result: string | null };
 export type LogRow = Owned & { episode_id: string | null; stage: string | null; level: "info" | "warn" | "error"; message: string; created_at: string };
-export type SecretKind = "youtube_refresh_token" | "ai_api_key" | "upload_session";
+export type SecretKind = "youtube_refresh_token" | "ai_api_key" | "upload_session" | "google_client_secret";
 export type WorkerRow = { id: string; name: string; healthy: boolean; detail: string; last_seen_at: string };
 
 export type Database = {
@@ -39,15 +40,15 @@ export type Database = {
     Tables: {
       profiles: Table<Stamps & { id: string; display_name: string | null; seeded_at: string | null }, "id">;
       characters: Table<CharacterRow, "user_id" | "slug" | "name" | "personality" | "description" | "appearance" | "voice">;
-      episodes: Table<EpisodeRow, "user_id" | "category" | "language" | "duration_sec">;
+      episodes: Table<EpisodeRow, "user_id" | "channel_id" | "category" | "language" | "duration_sec">;
       episode_scenes: Table<SceneRow, "user_id" | "episode_id" | "idx" | "background" | "description" | "data">;
       generated_assets: Table<AssetRow, "user_id" | "episode_id" | "kind" | "path" | "mime">;
       audio_assets: Table<AudioRow, "user_id" | "episode_id" | "beat_id" | "source" | "fingerprint" | "duration_sec" | "path">;
       ai_providers: Table<AiProviderRow, "user_id" | "kind" | "label" | "model">;
-      youtube_accounts: Table<YoutubeAccountRow, "user_id" | "channel_id" | "channel_title">;
+      youtube_accounts: Table<YoutubeAccountRow, "user_id" | "channel_id" | "youtube_channel_id" | "channel_title">;
       publishing_jobs: Table<PublishingJobRow, "user_id" | "episode_id">;
       generation_jobs: Table<GenerationJobRow, "user_id" | "episode_id" | "kind">;
-      automation_settings: Table<AutomationRow, "user_id">;
+      channels: Table<ChannelRow, "user_id">;
       generation_logs: Table<LogRow, "user_id" | "message">;
       user_secrets: Table<Owned & Stamps & { kind: SecretKind; ref: string; ciphertext: string }, "user_id" | "kind" | "ciphertext">;
       worker_status: Table<WorkerRow, "name" | "healthy" | "detail">;

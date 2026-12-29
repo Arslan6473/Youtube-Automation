@@ -20,24 +20,24 @@ export async function dispatchWorker(): Promise<{ ok: boolean; message: string }
 export async function runDaily(now = new Date(), budgetMs = 270_000) {
   const db = adminDb(), deadline = Date.now() + budgetMs, results: { user: string; result: string }[] = []; let created = 0;
   ok(await db.rpc("sweep_stale_jobs", {}));
-  for (const s of must(await db.from("automation_settings").select("*").eq("enabled", true).order("last_run_at", { nullsFirst: true }))) {
+  for (const s of must(await db.from("channels").select("*").eq("enabled", true).order("last_run_at", { nullsFirst: true }))) {
     if (deadline - Date.now() < 60_000) break; // the next run continues with whoever waited longest
     let result: string;
     try {
       const slot = nextSlot(now, s.publish_time, s.timezone);
-      let ep = await createEpisode(s.user_id, { category: s.category as Category | "mix", language: s.language, durationSec: s.duration_sec, characters: s.character_slugs, slot });
-      if (!ep) { const prior = must(await db.from("episodes").select("*").eq("user_id", s.user_id).eq("slot_date", slot.date).single()); ep = prior.status === "pending" || (prior.status === "failed" && prior.failed_stage === "story") ? prior : null; }
+      let ep = await createEpisode(s.user_id, { channelId: s.id, category: s.category as Category | "mix", language: s.language, durationSec: s.duration_sec, characters: s.character_slugs, slot });
+      if (!ep) { const prior = must(await db.from("episodes").select("*").eq("channel_id", s.id).eq("slot_date", slot.date).single()); ep = prior.status === "pending" || (prior.status === "failed" && prior.failed_stage === "story") ? prior : null; }
       if (ep) { const done = await generateStory(s.user_id, ep.id, deadline - 30_000); created++; result = `Wrote "${done.title}" for ${slot.date}`; } else result = `${slot.date} is already in production`;
     } catch (e) { result = `Failed: ${(e as Error).message}`; }
-    ok(await db.from("automation_settings").update({ last_run_at: new Date().toISOString(), last_run_result: result.slice(0, 400) }).eq("user_id", s.user_id));
+    ok(await db.from("channels").update({ last_run_at: new Date().toISOString(), last_run_result: result.slice(0, 400) }).eq("id", s.id));
     results.push({ user: s.user_id, result });
   }
   // Housekeeping must not hide a successful story, so each task fails on its own.
   const uploadsFinished = await resumeOpenUploads(deadline - 20_000).catch((e) => { console.error("[daily] uploads", e); return 0; });
-  for (const s of must(await db.from("automation_settings").select("user_id, retention_days"))) {
+  for (const s of must(await db.from("channels").select("*"))) {
     if (Date.now() > deadline) break;
-    await applyRetention(s.user_id, s.retention_days).catch((e) => console.error("[daily] retention", e));
-    if (await getAccount(s.user_id)) await reconcile(s.user_id).catch((e) => console.error("[daily] reconcile", (e as Error).message));
+    await applyRetention(s).catch((e) => console.error("[daily] retention", e));
+    if (await getAccount(s.id)) await reconcile(s).catch((e) => console.error("[daily] reconcile", (e as Error).message));
   }
   return { created, uploadsFinished, results: results.map((r) => r.result) };
 }

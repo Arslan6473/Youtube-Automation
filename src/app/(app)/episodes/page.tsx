@@ -7,13 +7,13 @@ import { cx } from "@/lib/cx";
 import { EPISODE_STATUSES, STATUS_LABELS, type EpisodeStatus } from "@/core/status";
 import { CATEGORY_LABELS, type Category } from "@/core/vocab";
 import { requirePage } from "@/server/page";
-import { signedUrls } from "@/server/services/common";
+import { currentChannel, signedUrls } from "@/server/services/common";
 import { must } from "@/server/supabase";
 export const metadata: Metadata = { title: "Episodes" };
 const PAGE = 20;
 export default async function Page({ searchParams }: { searchParams: Promise<{ status?: string; page?: string }> }) {
-  const { db } = await requirePage(), q = await searchParams, status = EPISODE_STATUSES.find((s) => s === q.status), page = Math.max(1, Math.trunc(Number(q.page)) || 1);
-  let query = db.from("episodes").select("id, title, summary, status, category, created_at, thumbnail_path, video_report, origin", { count: "exact" }).order("created_at", { ascending: false }).range((page - 1) * PAGE, page * PAGE - 1); if (status) query = query.eq("status", status);
+  const { db, user } = await requirePage(), channel = await currentChannel(user.id), q = await searchParams, status = EPISODE_STATUSES.find((s) => s === q.status), page = Math.max(1, Math.trunc(Number(q.page)) || 1);
+  let query = db.from("episodes").select("id, title, summary, status, category, created_at, thumbnail_path, video_report, origin", { count: "exact" }).eq("channel_id", channel.id).order("created_at", { ascending: false }).range((page - 1) * PAGE, page * PAGE - 1); if (status) query = query.eq("status", status);
   const res = await query, rows = must(res), total = res.count ?? rows.length, ids = rows.map((r) => r.id);
   const [thumbs, links] = await Promise.all([signedUrls(rows.flatMap((e) => e.thumbnail_path ?? [])), ids.length ? db.from("publishing_jobs").select("episode_id, youtube_url").in("episode_id", ids).not("youtube_url", "is", null).then(must) : []]);
   const href = (s?: EpisodeStatus, p = 1) => `/episodes?${new URLSearchParams({ ...(s ? { status: s } : {}), ...(p > 1 ? { page: String(p) } : {}) })}`;

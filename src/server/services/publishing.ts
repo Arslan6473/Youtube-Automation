@@ -1,33 +1,44 @@
 import "server-only";
+import { readOrAdopt } from "@/core/channels";
 import { metadataFromStory } from "@/core/metadata";
-import type { PublishingJobRow, YoutubeAccountRow } from "../db/types";
+import type { ChannelRow, PublishingJobRow, YoutubeAccountRow } from "../db/types";
 import { env } from "../env";
 import { HttpError } from "../http";
 import { dropSecret, getSecret, putSecret, SecretUnreadable } from "../secrets";
 import { adminDb, isDuplicate, must, ok } from "../supabase";
 import { CHUNK, findRecentUpload, getVideos, nextQuotaReset, sendChunk, startUpload, uploadStatus, YoutubeError, type VideoResource, type YtClient } from "../youtube/api";
 import { GoogleAuthError, refreshAccessToken, type GoogleConfig } from "../youtube/oauth";
-import { getEpisode, getSettings, getStory, log, remoteSize, removeFiles, signedUrl } from "./common";
+import { channelOf, getEpisode, getStory, log, remoteSize, removeFiles, signedUrl } from "./common";
 import { transition } from "./episodes";
 
-export const googleConfig = (): GoogleConfig => ({ clientId: env.googleClientId(), clientSecret: env.googleClientSecret(), redirectUri: `${env.appUrl()}/api/youtube/callback`, base: env.googleApi() });
-export async function getAccount(userId: string): Promise<YoutubeAccountRow | null> { return must(await adminDb().from("youtube_accounts").select("*").eq("user_id", userId).limit(1))[0] ?? null; }
+/** The channel's own Google keys when both are saved, else the app's keys from the environment. */
+export async function googleConfig(channel: ChannelRow): Promise<GoogleConfig> {
+  const secret = channel.google_client_id ? await getSecret(channel.user_id, "google_client_secret", channel.id) : null;
+  return { clientId: secret ? channel.google_client_id! : env.googleClientId(), clientSecret: secret ?? env.googleClientSecret(), redirectUri: `${env.appUrl()}/api/youtube/callback`, base: env.googleApi() };
+}
+export async function getAccount(channelId: string): Promise<YoutubeAccountRow | null> { return must(await adminDb().from("youtube_accounts").select("*").eq("channel_id", channelId).limit(1))[0] ?? null; }
 
-export async function youtubeClient(userId: string): Promise<YtClient> {
-  const expire = () => adminDb().from("youtube_accounts").update({ status: "reauth_required" }).eq("user_id", userId).then(ok);
-  const refresh = await getSecret(userId, "youtube_refresh_token").catch(async (e) => { if (!(e instanceof SecretUnreadable)) throw e; await expire(); throw new YoutubeError("The saved YouTube connection can no longer be read. Reconnect your channel.", "auth"); }); if (!refresh) throw new YoutubeError("Connect your YouTube channel first", "auth");
-  try { return { accessToken: await refreshAccessToken(googleConfig(), refresh), base: env.googleApi() }; }
+/** The channel's YouTube refresh token. One saved before channels existed is moved under the channel on first read. */
+export function refreshToken(channel: ChannelRow): Promise<string | null> {
+  const kind = "youtube_refresh_token" as const;
+  return readOrAdopt({ get: (ref) => getSecret(channel.user_id, kind, ref), put: (ref, v) => putSecret(channel.user_id, kind, v, ref), drop: (ref) => dropSecret(channel.user_id, kind, ref) }, channel.id);
+}
+
+export async function youtubeClient(channel: ChannelRow): Promise<YtClient> {
+  const expire = () => adminDb().from("youtube_accounts").update({ status: "reauth_required" }).eq("channel_id", channel.id).then(ok);
+  const refresh = await refreshToken(channel).catch(async (e) => { if (!(e instanceof SecretUnreadable)) throw e; await expire(); throw new YoutubeError("The saved YouTube connection can no longer be read. Reconnect your channel.", "auth"); }); if (!refresh) throw new YoutubeError("Connect your YouTube channel first", "auth");
+  try { return { accessToken: await refreshAccessToken(await googleConfig(channel), refresh), base: env.googleApi() }; }
   catch (e) { if (e instanceof GoogleAuthError && e.reconnect) { await expire(); throw new YoutubeError(e.message, "auth"); } throw new YoutubeError((e as Error).message, "retry"); }
 }
 
 /** Approves an episode and creates its single upload job. A second call returns an error instead of a second video. */
 export async function enqueuePublish(userId: string, episodeId: string): Promise<PublishingJobRow> {
-  const db = adminDb(), ep = await getEpisode(userId, episodeId), account = await getAccount(userId);
+  const db = adminDb(), ep = await getEpisode(userId, episodeId), account = await getAccount(ep.channel_id);
   if (!account) throw new HttpError(409, "Connect your YouTube channel first, on the YouTube Publishing page");
   if (account.status !== "connected") throw new HttpError(409, "Your YouTube connection expired. Reconnect it on the YouTube Publishing page.");
   if (!ep.video_path) throw new HttpError(409, "Render the video first");
   if (!["awaiting_approval", "failed"].includes(ep.status)) throw new HttpError(409, ep.status === "published" ? "This episode is already on YouTube" : "This episode is not ready to publish");
-  const s = await getSettings(userId), privacy = account.public_enabled ? s.privacy : "private", prior = must(await db.from("publishing_jobs").select("*").eq("episode_id", ep.id).eq("status", "failed").order("created_at", { ascending: false }).limit(1))[0];
+  const s = await channelOf(ep), privacy = account.public_enabled ? s.privacy : "private", prior = must(await db.from("publishing_jobs").select("*").eq("episode_id", ep.id).eq("status", "failed").order("created_at", { ascending: false }).limit(1))[0];
   let job: PublishingJobRow;
   try {
     // Reusing the failed row keeps its upload session, so a retry resumes instead of starting a second upload.
@@ -70,7 +81,7 @@ export async function publishStep(jobId: string, userId?: string): Promise<Publi
   const job = must(await db.rpc("claim_publishing_job", { p_id: jobId }))[0]; if (!job) return read(); // finished, waiting, or another step is running
   const save = (p: Partial<PublishingJobRow>) => db.from("publishing_jobs").update(p).eq("id", job.id).then(ok);
   try {
-    const yt = await youtubeClient(job.user_id), ep = await getEpisode(job.user_id, job.episode_id);
+    const ep = await getEpisode(job.user_id, job.episode_id), channel = await channelOf(ep), yt = await youtubeClient(channel);
     if (!ep.video_path) throw new YoutubeError("The rendered video is no longer in storage. Render it again.", "fatal");
     const url = await signedUrl(ep.video_path, 600).catch(() => { throw new YoutubeError("The rendered video is no longer in storage. Render it again.", "fatal"); }), metadata = ep.metadata ?? metadataFromStory((await getStory(ep))!);
     let session: string | null = null, lost = false, total = job.bytes_total ?? 0, next = 0;
@@ -86,7 +97,7 @@ export async function publishStep(jobId: string, userId?: string): Promise<Publi
     }
     if (!session) {
       total = await remoteSize(url); if (!total) throw new YoutubeError("The video could not be read from storage", "retry");
-      session = await startUpload(yt, { metadata, privacy: job.privacy, publishAt: job.publish_at, madeForKids: (await getSettings(job.user_id)).made_for_kids, language: ep.language, sizeBytes: total });
+      session = await startUpload(yt, { metadata, privacy: job.privacy, publishAt: job.publish_at, madeForKids: channel.made_for_kids, language: ep.language, sizeBytes: total });
       await putSecret(job.user_id, "upload_session", session, job.id); await save({ bytes_total: total, bytes_sent: 0 }); job.bytes_total = total; next = 0;
     }
     const end = Math.min(total, next + CHUNK) - 1, part = await fetch(url, { headers: { range: `bytes=${next}-${end}` }, cache: "no-store" }); if (part.status !== 206) throw new YoutubeError("The video could not be read from storage", "retry");
@@ -112,19 +123,20 @@ export async function resumeOpenUploads(deadline: number): Promise<number> {
 }
 
 /** Reads back what YouTube actually did. A video can end up private or removed after a successful upload, and this is how you find out. */
-export async function reconcile(userId: string) {
-  const db = adminDb(), jobs = must(await db.from("publishing_jobs").select("id, youtube_video_id").eq("user_id", userId).eq("status", "published").gte("published_at", new Date(Date.now() - 14 * 86400_000).toISOString()).limit(50)); if (!jobs.length) return;
-  const found = new Map((await getVideos(await youtubeClient(userId), jobs.map((j) => j.youtube_video_id!))).map((v) => [v.id, v]));
+export async function reconcile(channel: ChannelRow) {
+  const db = adminDb(), recent = must(await db.from("publishing_jobs").select("id, episode_id, youtube_video_id").eq("user_id", channel.user_id).eq("status", "published").gte("published_at", new Date(Date.now() - 14 * 86400_000).toISOString()).order("published_at", { ascending: false }).limit(200)); if (!recent.length) return;
+  const mine = new Set(must(await db.from("episodes").select("id").eq("channel_id", channel.id).in("id", recent.map((j) => j.episode_id))).map((e) => e.id)), jobs = recent.filter((j) => mine.has(j.episode_id)).slice(0, 50); if (!jobs.length) return;
+  const found = new Map((await getVideos(await youtubeClient(channel), jobs.map((j) => j.youtube_video_id!))).map((v) => [v.id, v]));
   for (const j of jobs) { const v = found.get(j.youtube_video_id!); ok(await db.from("publishing_jobs").update({ actual_privacy: v?.status?.privacyStatus ?? "removed", youtube_status: v?.status?.rejectionReason ?? v?.status?.uploadStatus ?? null }).eq("id", j.id)); }
 }
 
 /** Frees storage from rejected episodes, and from any published file whose cleanup failed. */
-export async function applyRetention(userId: string, days: number) {
-  const db = adminDb(), cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+export async function applyRetention(channel: ChannelRow) {
+  const db = adminDb(), userId = channel.user_id, cutoff = new Date(Date.now() - channel.retention_days * 86400_000).toISOString();
   // Published: YouTube has the video, so the file goes at once. This also clears files published before this rule existed.
-  const published = must(await db.from("episodes").select("id").eq("user_id", userId).eq("status", "published").not("video_path", "is", null).limit(50));
+  const published = must(await db.from("episodes").select("id").eq("user_id", userId).eq("channel_id", channel.id).eq("status", "published").not("video_path", "is", null).limit(50));
   for (const e of published) await freeStorage(userId, e.id);
-  const old = must(await db.from("episodes").select("id, video_path").eq("user_id", userId).eq("status", "rejected").not("video_path", "is", null).lt("updated_at", cutoff).limit(50)); if (!old.length) return published.length;
+  const old = must(await db.from("episodes").select("id, video_path").eq("user_id", userId).eq("channel_id", channel.id).eq("status", "rejected").not("video_path", "is", null).lt("updated_at", cutoff).limit(50)); if (!old.length) return published.length;
   const files = old.map((e) => e.video_path!); await removeFiles(files); ok(await db.from("generated_assets").update({ deleted_at: new Date().toISOString() }).in("path", files)); ok(await db.from("episodes").update({ video_path: null }).in("id", old.map((e) => e.id))); return published.length + old.length;
 }
 

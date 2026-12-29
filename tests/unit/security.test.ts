@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { readOrAdopt } from "@/core/channels";
 import { bearerMatches, decrypt, encrypt, isValidKey, signState, verifyState } from "@/server/crypto";
 import { findRecentUpload, nextQuotaReset, sendChunk, startUpload, uploadStatus, videoBody, CHUNK, type UploadSpec, type YoutubeError, type YtClient } from "@/server/youtube/api";
 import { consentUrl, exchangeCode, refreshAccessToken, SCOPES, type GoogleConfig } from "@/server/youtube/oauth";
@@ -11,6 +12,17 @@ describe("secret storage", () => {
   it("accepts keys made with openssl in base64 or hex, and nothing else", () => { const raw = randomBytes(32); expect(isValidKey(raw.toString("base64"))).toBe(true); expect(isValidKey(raw.toString("hex"))).toBe(true); expect(isValidKey(` ${raw.toString("hex")}\n`)).toBe(true); for (const bad of [undefined, "", "my secret password", randomBytes(16).toString("base64")]) expect(isValidKey(bad)).toBe(false); const hex = raw.toString("hex"); expect(decrypt(encrypt("x", "c", hex), "c", raw.toString("base64"))).toBe("x"); });
   it("only accepts the exact bearer secret, and never an unset one", () => { const s = "a-long-enough-secret"; expect(bearerMatches(`Bearer ${s}`, s)).toBe(true); for (const h of [null, "", s, `Bearer ${s}x`, "Bearer undefined"]) expect(bearerMatches(h, s)).toBe(false); expect(bearerMatches("Bearer undefined", undefined)).toBe(false); expect(bearerMatches("Bearer ", "")).toBe(false); });
   it("binds OAuth state to the user, the browser and ten minutes", () => { const s = signState("u1", "n1", KEY, 0); expect(verifyState(s, "u1", "n1", KEY, 1000)).toBe(true); expect(verifyState(s, "u2", "n1", KEY, 1000)).toBe(false); expect(verifyState(s, "u1", "n2", KEY, 1000)).toBe(false); expect(verifyState(s, "u1", "n1", KEY, 601_000)).toBe(false); expect(verifyState("a.b", "u1", "n1", KEY)).toBe(false); });
+});
+
+describe("per-channel secrets", () => {
+  it("reads an old refresh token once, then keeps it under the channel", async () => {
+    const rows = new Map<string, string>([["", encrypt("old-token", "u1:youtube_refresh_token:", KEY)]]), ctx = (ref: string) => `u1:youtube_refresh_token:${ref}`;
+    const store = { get: async (ref: string) => { const c = rows.get(ref); return c === undefined ? null : decrypt(c, ctx(ref), KEY); }, put: async (ref: string, v: string) => void rows.set(ref, encrypt(v, ctx(ref), KEY)), drop: async (ref: string) => void rows.delete(ref) };
+    expect(await readOrAdopt(store, "ch1")).toBe("old-token");
+    expect([...rows.keys()]).toEqual(["ch1"]); expect(decrypt(rows.get("ch1")!, ctx("ch1"), KEY)).toBe("old-token");
+    expect(await readOrAdopt(store, "ch1")).toBe("old-token");
+    expect(await readOrAdopt({ get: async () => null, put: async () => { throw new Error("must not write"); }, drop: async () => { throw new Error("must not drop"); } }, "ch2")).toBeNull();
+  });
 });
 
 describe("Google OAuth", () => {

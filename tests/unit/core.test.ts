@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pickChannel } from "@/core/channels";
 import { characterInputSchema, PRESET_CHARACTERS } from "@/core/characters";
 import { MOCK_TEMPLATES } from "@/core/mock-stories";
 import { fullDescription, normalizeMetadata } from "@/core/metadata";
@@ -15,6 +16,10 @@ import { request } from "./helpers";
 describe("characters", () => {
   it("presets are valid, unique and visually distinct", () => { for (const c of PRESET_CHARACTERS) expect(characterInputSchema.safeParse(c).error).toBeUndefined(); expect(new Set(PRESET_CHARACTERS.map((c) => c.slug)).size).toBe(PRESET_CHARACTERS.length); expect(new Set(PRESET_CHARACTERS.map((c) => JSON.stringify(c.appearance))).size).toBe(PRESET_CHARACTERS.length); expect(new Set(PRESET_CHARACTERS.map((c) => JSON.stringify(c.voice))).size).toBe(PRESET_CHARACTERS.length); });
   it("rejects markup in colours, which end up inside SVG", () => { const c = structuredClone(PRESET_CHARACTERS[0]!); (c.appearance as Record<string, unknown>).skinColor = '"/><script>'; expect(characterInputSchema.safeParse(c).success).toBe(false); });
+});
+
+describe("channels", () => {
+  it("picks the wanted channel, else the first", () => { const list = [{ id: "a" }, { id: "b" }]; expect(pickChannel(list, "b")!.id).toBe("b"); expect(pickChannel(list, "zz")!.id).toBe("a"); expect(pickChannel(list, undefined)!.id).toBe("a"); expect(pickChannel([], "a")).toBeNull(); });
 });
 
 describe("YouTube metadata", () => {

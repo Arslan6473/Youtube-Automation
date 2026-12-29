@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { A, B, as, freshDb } from "./pg";
 
 let db: PGlite;
-const ep = async (user: string, extra = "", channel = `(select id from channels where user_id='${user}' limit 1)`) => (await db.query<{ id: string }>(`insert into episodes (user_id, channel_id, category, language, duration_sec${extra ? ", origin, slot_date" : ""}) values ('${user}',${channel},'office','en',40${extra}) returning id`)).rows[0]!.id;
+const ep = async (user: string, extra = "", channel = `(select id from channels where user_id='${user}' order by created_at, id limit 1)`) => (await db.query<{ id: string }>(`insert into episodes (user_id, channel_id, category, language, duration_sec${extra ? ", origin, slot_date" : ""}) values ('${user}',${channel},'office','en',40${extra}) returning id`)).rows[0]!.id;
 const job = async (user: string, e: string) => (await db.query<{ id: string }>(`insert into generation_jobs (user_id, episode_id, kind) values ('${user}','${e}','render') returning id`)).rows[0]!.id;
 beforeEach(async () => { db = await freshDb(); });
 

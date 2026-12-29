@@ -4,16 +4,16 @@ import type { Appearance } from "@/core/characters";
 import { nextSlot } from "@/core/schedule";
 import { ttsLanguages } from "@/core/tts-languages";
 import type { Category, Language } from "@/core/vocab";
-import type { AutomationRow, Privacy } from "@/server/db/types";
+import type { ChannelRow, Privacy } from "@/server/db/types";
 import { api } from "@/lib/api";
 import { useAction } from "@/lib/use-action";
 import { CastPicker, CATEGORY_OPTIONS, LANGUAGE_OPTIONS } from "./generate-form";
 import { Button, Card, CardTitle, Field, Notice, Select, Slider, Toggle } from "./ui";
 import { cx } from "@/lib/cx";
 
-type Props = { initial: AutomationRow; cast: { slug: string; name: string; personality: string; appearance: Appearance }[]; connected: boolean; publicEnabled: boolean; worker: { ready: boolean; detail: string; lastSeen: string | null }; dispatch: boolean; cron: boolean };
+type Props = { initial: ChannelRow; cast: { slug: string; name: string; personality: string; appearance: Appearance }[]; connected: boolean; publicEnabled: boolean; worker: { ready: boolean; detail: string; lastSeen: string | null }; dispatch: boolean; cron: boolean };
 export function AutomationForm({ initial, cast, connected, publicEnabled, worker, dispatch, cron }: Props) {
-  const [s, setS] = useState(initial), { busy, error, done, run } = useAction(), set = (p: Partial<AutomationRow>) => setS({ ...s, ...p }), zones = useMemo(() => [...new Set([initial.timezone, "UTC", ...Intl.supportedValuesOf("timeZone")])], [initial.timezone]), canAuto = worker.ready && connected;
+  const [s, setS] = useState(initial), { busy, error, done, run } = useAction(), set = (p: Partial<ChannelRow>) => setS({ ...s, ...p }), zones = useMemo(() => [...new Set([initial.timezone, "UTC", ...Intl.supportedValuesOf("timeZone")])], [initial.timezone]), canAuto = worker.ready && connected;
   const next = useMemo(() => { try { return nextSlot(new Date(), s.publish_time, s.timezone); } catch { return null; } }, [s.publish_time, s.timezone]), voiceOk = ttsLanguages[s.tts_provider].includes(s.language);
   const save = () => run("save", () => api("/api/automation", { enabled: s.enabled, mode: s.mode, publish_time: s.publish_time, timezone: s.timezone, category: s.category, language: s.language, duration_sec: s.duration_sec, character_slugs: s.character_slugs, tts_provider: s.tts_provider, privacy: s.privacy, made_for_kids: s.made_for_kids, subtitles: s.subtitles, retention_days: s.retention_days }, "PATCH"), "Settings saved");
   return <div className="space-y-6"><div className="grid gap-6 lg:grid-cols-2"><Card className="space-y-5"><CardTitle>Daily schedule</CardTitle>
