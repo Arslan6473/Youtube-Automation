@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, setBearer } from "@/lib/api";
 import { runPublish, runRenderJob } from "@/lib/run-render";
 export type WorkerReport = { ok: boolean; rendered: number; published: number; errors: string[]; daily: unknown };
+type DailyReport = { created: number; uploadsFinished: number; results: string[]; more: boolean };
 declare global { interface Window { startWorker?: (secret: string, maxJobs: number) => Promise<WorkerReport> } }
 
 export function WorkerClient() {
@@ -12,7 +13,14 @@ export function WorkerClient() {
       setBearer(secret); const out: WorkerReport = { ok: true, rendered: 0, published: 0, errors: [], daily: null }, say = (s: string) => { setLine(s); console.log(`[worker] ${s}`); };
       const caps = await (await import("@/engine/export/encode")).detectCapabilities(); say(caps.detail);
       // The check-in records encoder health and creates today's episode if the Vercel cron has not.
-      out.daily = await api("/api/worker", { healthy: caps.path !== null, detail: caps.detail }); say(`Daily run: ${JSON.stringify(out.daily)}`); if (!caps.path) return { ...out, ok: false, errors: [caps.detail] };
+      // Each call writes at most one channel's story; keep calling while more channels wait (never more than 8 calls).
+      try {
+        for (let call = 0; call < 8; call++) {
+          const d = await api<DailyReport>("/api/worker", { healthy: caps.path !== null, detail: caps.detail }); out.daily = d;
+          say(`Daily run ${call + 1}: ${d.results.join(" | ") || "nothing to do"}${d.more ? " (more channels waiting)" : ""}`); if (!d.more) break;
+        }
+      } catch (e) { out.errors.push((e as Error).message); say(`Daily run failed: ${(e as Error).message}`); }
+      if (!caps.path) return { ...out, ok: false, errors: [...out.errors, caps.detail] };
       for (let i = 0; i < maxJobs; i++) {
         let last = "";
         try {

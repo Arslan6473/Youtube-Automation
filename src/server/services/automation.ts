@@ -1,4 +1,5 @@
 import "server-only";
+import { BUILT_KINDS } from "@/core/channels";
 import { nextSlot } from "@/core/schedule";
 import type { Category } from "@/core/vocab";
 import { env } from "../env";
@@ -18,20 +19,27 @@ export async function dispatchWorker(): Promise<{ ok: boolean; message: string }
  * date means a day is only ever produced once, and a failed story is retried on the next run.
  */
 export async function runDaily(now = new Date(), budgetMs = 270_000) {
-  const db = adminDb(), deadline = Date.now() + budgetMs, results: { user: string; result: string }[] = []; let created = 0;
+  const db = adminDb(), deadline = Date.now() + budgetMs, results: string[] = []; let created = 0, more = false;
   ok(await db.rpc("sweep_stale_jobs", {}));
-  for (const s of must(await db.from("channels").select("*").eq("enabled", true).order("last_run_at", { nullsFirst: true }))) {
-    if (deadline - Date.now() < 60_000) break; // the next run continues with whoever waited longest
-    let result: string;
+  // One story attempt per call keeps a call short; the caller repeats while `more` is true. Channels that waited longest go first.
+  const channels = must(await db.from("channels").select("*").eq("enabled", true).order("last_run_at", { nullsFirst: true }));
+  for (const [i, s] of channels.entries()) {
+    if (deadline - Date.now() < 60_000) { more = true; break; } // the next call continues with whoever waited longest
+    let result: string, attempted = false;
     try {
-      const slot = nextSlot(now, s.publish_time, s.timezone);
-      let ep = await createEpisode(s.user_id, { channelId: s.id, category: s.category as Category | "mix", language: s.language, durationSec: s.duration_sec, characters: s.character_slugs, slot });
-      if (!ep) { const prior = must(await db.from("episodes").select("*").eq("channel_id", s.id).eq("slot_date", slot.date).single()); ep = prior.status === "pending" || (prior.status === "failed" && prior.failed_stage === "story") ? prior : null; }
-      if (ep) { const done = await generateStory(s.user_id, ep.id, deadline - 30_000); created++; result = `Wrote "${done.title}" for ${slot.date}`; } else result = `${slot.date} is already in production`;
-    } catch (e) { result = `Failed: ${(e as Error).message}`; }
+      if (!(BUILT_KINDS as readonly string[]).includes(s.kind)) result = `${s.name}: ${s.kind} videos are not available yet`;
+      else {
+        const slot = nextSlot(now, s.publish_time, s.timezone);
+        let ep = await createEpisode(s.user_id, { channelId: s.id, category: s.category as Category | "mix", language: s.language, durationSec: s.duration_sec, characters: s.character_slugs, slot });
+        if (!ep) { const prior = must(await db.from("episodes").select("*").eq("channel_id", s.id).eq("slot_date", slot.date).single()); ep = prior.status === "pending" || (prior.status === "failed" && prior.failed_stage === "story") ? prior : null; }
+        if (ep) { attempted = true; const done = await generateStory(s.user_id, ep.id, deadline - 30_000); created++; result = `${s.name}: Wrote "${done.title}" for ${slot.date}`; } else result = `${s.name}: ${slot.date} is already in production`;
+      }
+    } catch (e) { attempted = true; result = `${s.name}: Failed: ${(e as Error).message}`; }
     ok(await db.from("channels").update({ last_run_at: new Date().toISOString(), last_run_result: result.slice(0, 400) }).eq("id", s.id));
-    results.push({ user: s.user_id, result });
+    results.push(result);
+    if (attempted) { more = i < channels.length - 1; break; }
   }
+  if (more) return { created, uploadsFinished: 0, results, more };
   // Housekeeping must not hide a successful story, so each task fails on its own.
   const uploadsFinished = await resumeOpenUploads(deadline - 20_000).catch((e) => { console.error("[daily] uploads", e); return 0; });
   for (const s of must(await db.from("channels").select("*"))) {
@@ -39,5 +47,5 @@ export async function runDaily(now = new Date(), budgetMs = 270_000) {
     await applyRetention(s).catch((e) => console.error("[daily] retention", e));
     if (await getAccount(s.id)) await reconcile(s).catch((e) => console.error("[daily] reconcile", (e as Error).message));
   }
-  return { created, uploadsFinished, results: results.map((r) => r.result) };
+  return { created, uploadsFinished, results, more };
 }
