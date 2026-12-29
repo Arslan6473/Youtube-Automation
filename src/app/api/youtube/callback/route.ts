@@ -18,10 +18,11 @@ export async function GET(req: NextRequest) {
     const channel = await getChannel(u.id, channelId), t = await exchangeCode(await googleConfig(channel), q.get("code") ?? ""), ch = await myChannel({ accessToken: t.accessToken, base: env.googleApi() }), same = (await getAccount(channel.id))?.youtube_channel_id === ch.id;
     const taken = must(await adminDb().from("youtube_accounts").select("user_id, channel_id").eq("youtube_channel_id", ch.id).neq("channel_id", channel.id).limit(1))[0];
     if (taken) return back({ error: `This YouTube channel is already connected to ${taken.user_id === u.id ? (await getChannel(u.id, taken.channel_id).catch(() => null))?.name ?? "another channel" : "another account"}` });
-    await putSecret(u.id, "youtube_refresh_token", t.refreshToken, channel.id);
-    // Connecting a different channel starts again in private testing.
+    // Connecting a different channel starts again in private testing. The row is claimed before the token is saved,
+    // so losing a race for the same YouTube channel never overwrites this channel's existing token.
     const saved = await adminDb().from("youtube_accounts").upsert({ user_id: u.id, channel_id: channel.id, youtube_channel_id: ch.id, channel_title: ch.title, thumbnail_url: ch.thumbnail, status: "connected", ...(same ? {} : { public_enabled: false, created_at: new Date().toISOString() }) }, { onConflict: "channel_id" });
     if (saved.error?.code === "23505") return back({ error: "This YouTube channel is already connected to another account" }); ok(saved);
+    await putSecret(u.id, "youtube_refresh_token", t.refreshToken, channel.id);
     if (!same) ok(await adminDb().from("channels").update({ privacy: "private" }).eq("id", channel.id));
     await dropLegacyToken(channel); // the new token replaces any one saved before channels
     await log(u.id, null, null, "info", `Connected YouTube channel ${ch.title} to ${channel.name}`); return back({ connected: "1" });

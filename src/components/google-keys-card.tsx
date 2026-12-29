@@ -16,6 +16,6 @@ export function GoogleKeysCard({ channelId, clientId, own, shared, encryption, r
       <Field label="Client ID">{(fid) => <input id={fid} className="field" value={id} required autoComplete="off" placeholder="123…apps.googleusercontent.com" onChange={(e) => setId(e.target.value)} />}</Field>
       <Field label="Client secret" hint={own ? "Saved. Enter it again only to replace it." : undefined}>{(fid) => <input id={fid} type="password" className="field" value={secret} required autoComplete="off" onChange={(e) => setSecret(e.target.value)} />}</Field>
       {error && <Notice tone="error">{error}</Notice>}{done && <Notice tone="ok">{done}</Notice>}
-      <div className="flex flex-wrap gap-2"><Button type="submit" variant="primary" busy={busy === "save"}>Save keys</Button>{own && <Button type="button" variant="ghost" busy={busy === "remove"} onClick={() => run("remove", () => api(`/api/channels/${channelId}/google`, undefined, "DELETE"), "This channel now uses the shared keys")}>Use shared keys</Button>}</div></form>}
+      <div className="flex flex-wrap gap-2"><Button type="submit" variant="primary" busy={busy === "save"}>Save keys</Button>{own && <Button type="button" variant="ghost" busy={busy === "remove"} onClick={async () => { if (await run("remove", () => api(`/api/channels/${channelId}/google`, undefined, "DELETE"), "This channel now uses the shared keys")) setId(""); }}>Use shared keys</Button>}</div></form>}
   </Card>;
 }

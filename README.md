@@ -27,7 +27,9 @@ cp .env.example .env.local   # then fill in the required values
 npm run dev
 ```
 
-Run `supabase/migrations/20261217000000_init.sql` in the Supabase SQL editor first. Without an AI key, local development uses a few prewritten scripts. Production never does.
+Run `supabase/migrations/20261217000000_init.sql` in the Supabase SQL editor first, then `supabase/migrations/20261229000000_channels.sql`.
+
+**Upgrading an existing install:** run `supabase/migrations/20261229000000_channels.sql` in the Supabase SQL editor before you deploy this version. It turns your settings into your first channel and keeps your episodes, YouTube connection and saved keys. Until it has run, the app sends you to the setup page with this instruction. To add more YouTube channels, see [Add a channel](docs/SETUP.md#7-add-a-channel). Without an AI key, local development uses a few prewritten scripts. Production never does.
 
 Full instructions: **[docs/SETUP.md](docs/SETUP.md)** (Supabase, Vercel, Google Cloud, YouTube, cron, cloud renderer). If something fails: **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)**. Design and security: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 

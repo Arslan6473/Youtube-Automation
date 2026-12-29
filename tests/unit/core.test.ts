@@ -3,6 +3,7 @@ import { pickChannel } from "@/core/channels";
 import { characterInputSchema, PRESET_CHARACTERS } from "@/core/characters";
 import { MOCK_TEMPLATES } from "@/core/mock-stories";
 import { fullDescription, normalizeMetadata } from "@/core/metadata";
+import { isMissingTable } from "@/core/setup";
 import { isTimeZone, localDate, nextSlot, zonedToUtc } from "@/core/schedule";
 import { canTransition, EPISODE_STATUSES } from "@/core/status";
 import type { Story } from "@/core/story";
@@ -19,6 +20,14 @@ describe("characters", () => {
 });
 
 describe("channels", () => {
+  it("spots a database that has not had the channels upgrade", () => {
+    expect(isMissingTable({ code: "PGRST205", message: "Could not find the table 'public.channels' in the schema cache" }, "channels")).toBe(true);
+    expect(isMissingTable({ code: "42P01", message: 'relation "public.channels" does not exist' }, "channels")).toBe(true);
+    expect(isMissingTable({ message: 'relation "channels" does not exist' }, "channels")).toBe(true);
+    expect(isMissingTable({ code: "PGRST205", message: "Could not find the table 'public.channel_stats' in the schema cache" }, "channels")).toBe(false);
+    expect(isMissingTable({ code: "42501", message: "permission denied for table channels" }, "channels")).toBe(false);
+    expect(isMissingTable(null)).toBe(false); expect(isMissingTable(new Error("fetch failed"))).toBe(false);
+  });
   it("picks the wanted channel, else the first", () => { const list = [{ id: "a" }, { id: "b" }]; expect(pickChannel(list, "b")!.id).toBe("b"); expect(pickChannel(list, "zz")!.id).toBe("a"); expect(pickChannel(list, undefined)!.id).toBe("a"); expect(pickChannel([], "a")).toBeNull(); });
 });
 

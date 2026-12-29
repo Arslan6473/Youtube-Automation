@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { HttpError, route, uuid } from "@/server/http";
-import { dropSecret, putSecret } from "@/server/secrets";
+import { dropSecret, getSecret, putSecret } from "@/server/secrets";
 import { getChannel } from "@/server/services/common";
 import { getAccount } from "@/server/services/publishing";
 import { adminDb, must, ok } from "@/server/supabase";
@@ -17,8 +17,13 @@ async function prepare(userId: string, raw: string | undefined) {
 async function expireAccount(channelId: string) { if (!(await getAccount(channelId))) return null; ok(await adminDb().from("youtube_accounts").update({ status: "reauth_required" }).eq("channel_id", channelId)); return RECONNECT; }
 
 export const PUT = route({ body, rate: [10, 600] }, async ({ params, body, actor }) => {
-  const channel = await prepare(actor.userId, params.id);
-  await putSecret(actor.userId, "google_client_secret", body.clientSecret, channel.id); ok(await adminDb().from("channels").update({ google_client_id: body.clientId }).eq("id", channel.id));
+  const channel = await prepare(actor.userId, params.id), db = adminDb();
+  const unchanged = channel.google_client_id === body.clientId && (await getSecret(actor.userId, "google_client_secret", channel.id).catch(() => null)) === body.clientSecret;
+  if (unchanged) return { ok: true, message: null }; // the same keys: the connection made with them still works
+  // The id first: a secret saved without it is never used. If the secret cannot be saved, the old id comes back.
+  ok(await db.from("channels").update({ google_client_id: body.clientId }).eq("id", channel.id));
+  try { await putSecret(actor.userId, "google_client_secret", body.clientSecret, channel.id); }
+  catch (e) { await db.from("channels").update({ google_client_id: channel.google_client_id }).eq("id", channel.id); throw e; }
   return { ok: true, message: await expireAccount(channel.id) };
 });
 export const DELETE = route({ rate: [10, 600] }, async ({ params, actor }) => {

@@ -22,8 +22,11 @@ export const DELETE = route({ rate: [10, 600] }, async ({ params, actor }) => {
   const token = connected ? await refreshToken(channel).catch(() => null) : null, config = token ? await googleConfig(channel).catch(() => null) : null;
   const { error } = await db.from("channels").delete().eq("id", channel.id).eq("user_id", actor.userId);
   if (error) { if (error.code === "23503") throw new HttpError(409, "Delete this channel's episodes first"); ok({ error }); }
-  if (token && config) await revokeToken(config, token);
-  await dropSecret(actor.userId, "youtube_refresh_token", channel.id); await dropSecret(actor.userId, "google_client_secret", channel.id);
-  // The token saved before channels belonged to the original channel. Without it deleted, the next oldest channel could adopt it.
-  if (original) await dropSecret(actor.userId, "youtube_refresh_token", "");
+  // The token saved before channels belonged to the original channel. Without it deleted, the next oldest channel could adopt it,
+  // so it goes first and even when revoking or another clean-up fails.
+  try { if (token && config) await revokeToken(config, token); }
+  finally {
+    try { if (original) await dropSecret(actor.userId, "youtube_refresh_token", ""); }
+    finally { await dropSecret(actor.userId, "youtube_refresh_token", channel.id); await dropSecret(actor.userId, "google_client_secret", channel.id); }
+  }
 });

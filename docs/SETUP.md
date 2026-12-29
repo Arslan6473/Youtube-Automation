@@ -1,11 +1,12 @@
 # Setup
 
-Follow the steps in order. Steps 1 to 4 give you a working studio. Steps 5 and 6 add YouTube and unattended rendering.
+Follow the steps in order. Steps 1 to 4 give you a working studio. Steps 5 and 6 add YouTube and unattended rendering. Step 7 adds more YouTube channels.
 
 ## 1. Supabase
 
 1. Create a free project at [supabase.com](https://supabase.com/dashboard).
 2. Open **SQL Editor**, paste all of `supabase/migrations/20261217000000_init.sql` and run it. It creates the tables, security rules, functions and a private storage bucket named `media`. With the CLI: `supabase link`, then `supabase db push`.
+   Then do the same with `supabase/migrations/20261229000000_channels.sql`. It adds channels, so one account can run several YouTube channels. Run the files in that order.
 3. Open **Authentication > URL Configuration** and set **Site URL** to your app's address.
 4. Copy the project URL, the publishable (or anon) key and the secret (or service_role) key from **Project Settings > API Keys**.
 
@@ -94,3 +95,22 @@ The app treats the renderer as ready for 48 hours after each successful check-in
 **Start it from the dashboard.** Create a fine-grained GitHub token limited to this repository, with **Actions: Read and write**. Set `GITHUB_DISPATCH_TOKEN` to the token and `GITHUB_REPO` to `owner/name`. This expects the default branch to be `main`.
 
 **Deployment protection.** The production address must be public. If Vercel protection covers it, create an automation bypass secret in Vercel and save it in GitHub as `VERCEL_BYPASS_SECRET`.
+
+## 7. Add a channel
+
+Each channel in the app is one YouTube channel, with its own daily episode, settings and Google keys. Give each channel its own Google Cloud project. Each project has its own upload quota, and a problem with one project's keys does not stop the other channels.
+
+1. In the app, open the channel menu at the top of the sidebar and choose **Add channel**. Enter a name, pick the kind and choose **Create**. The app switches to the new channel. Every page now shows and changes this channel only; use the same menu to switch back.
+2. Sign in to [console.cloud.google.com](https://console.cloud.google.com) and create a new project for this channel. Use the Google account that owns the YouTube channel, or one that can manage it.
+3. In **APIs & Services > Library**, enable **YouTube Data API v3** in the new project.
+4. Open **Google Auth Platform** (the OAuth consent screen). Choose **External**, fill in the app name and your email address, and add the scopes `youtube.upload` and `youtube.readonly` under **Data access**.
+5. Under **Audience**, either choose **Publish app**, or keep the app in **Testing** and add the Google account of the YouTube channel under **Test users**. In Testing, Google ends the connection after 7 days, and you must reconnect the channel every week.
+6. Under **Clients**, create an **OAuth client ID** of type **Web application**. In the app, open **YouTube Publishing**: the **Google API keys** card shows the redirect URI with a **Copy** button. Add it as an authorised redirect URI on the client, exactly as shown.
+7. Copy the client ID (it ends in `.apps.googleusercontent.com`) and the client secret into the **Google API keys** card, and choose **Save keys**. The secret is stored encrypted. The card then says **Using this channel's keys**.
+8. Choose **Connect YouTube channel** and sign in with the channel's Google account. Google shows the same warning as in section 5; choose **Advanced**, then continue, and leave both permission boxes ticked. A YouTube channel can be connected to only one channel in the app.
+9. Approve one episode of this channel. It uploads as **private**. After it succeeds, you can turn on **Public publishing** for this channel. Each channel passes its own private test.
+10. Open **Automation Settings** and turn on **Make one episode every day** for this channel.
+
+Each project gets its own quota: Google allows a new project about 100 uploads a day, reset at midnight Pacific time. The quota on the YouTube page counts this channel's uploads only. If you skip steps 2 to 7, the channel uses the shared keys from `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and shares their project's quota with every other channel that uses them.
+
+If you change a channel's keys later, connect it again: Google ties the connection to the keys it was made with.
