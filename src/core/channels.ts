@@ -12,10 +12,11 @@ export type SecretSlot = { get(ref: string): Promise<string | null>; put(ref: st
 /**
  * Reads a per-channel secret. Before channels, the one secret was saved under ref '' and its encryption is bound to that ref,
  * so SQL cannot rename it: the first read decrypts it, saves it again under the channel id and removes the old row.
+ * Only the channel that owned it before channels (`ownsLegacy`) may take it; any other channel gets null and leaves it alone.
  */
-export async function readOrAdopt(slot: SecretSlot, channelId: string): Promise<string | null> {
-  const own = await slot.get(channelId); if (own !== null) return own;
-  const old = await slot.get(""); if (old === null) return null;
+export async function readOrAdopt(slot: SecretSlot, channelId: string, ownsLegacy: boolean): Promise<string | null> {
+  const own = await slot.get(channelId); if (own !== null || !ownsLegacy) return own;
+  const old = await slot.get(""); if (old === null) return slot.get(channelId); // another request may have just moved it
   await slot.put(channelId, old); await slot.drop("");
   return old;
 }

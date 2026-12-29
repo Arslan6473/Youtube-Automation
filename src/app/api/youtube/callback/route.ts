@@ -4,7 +4,7 @@ import { env } from "@/server/env";
 import { currentUser } from "@/server/http";
 import { putSecret } from "@/server/secrets";
 import { currentChannel, log } from "@/server/services/common";
-import { getAccount, googleConfig } from "@/server/services/publishing";
+import { dropLegacyToken, getAccount, googleConfig } from "@/server/services/publishing";
 import { adminDb, must, ok } from "@/server/supabase";
 import { myChannel, YoutubeError } from "@/server/youtube/api";
 import { exchangeCode, GoogleAuthError } from "@/server/youtube/oauth";
@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
     // Connecting a different channel starts again in private testing.
     ok(await adminDb().from("youtube_accounts").upsert({ user_id: u.id, channel_id: channel.id, youtube_channel_id: ch.id, channel_title: ch.title, thumbnail_url: ch.thumbnail, status: "connected", ...(same ? {} : { public_enabled: false, created_at: new Date().toISOString() }) }, { onConflict: "channel_id" }));
     if (!same) ok(await adminDb().from("channels").update({ privacy: "private" }).eq("id", channel.id));
+    await dropLegacyToken(channel); // the new token replaces any one saved before channels
     await log(u.id, null, null, "info", `Connected YouTube channel ${ch.title} to ${channel.name}`); return back({ connected: "1" });
   } catch (e) { if (!(e instanceof GoogleAuthError || e instanceof YoutubeError)) console.error("[youtube] callback", e); return back({ error: e instanceof GoogleAuthError || e instanceof YoutubeError ? e.message : "Connecting failed. Check the server log." }); }
 }

@@ -8,7 +8,7 @@ import { dropSecret, getSecret, putSecret, SecretUnreadable } from "../secrets";
 import { adminDb, isDuplicate, must, ok } from "../supabase";
 import { CHUNK, findRecentUpload, getVideos, nextQuotaReset, sendChunk, startUpload, uploadStatus, YoutubeError, type VideoResource, type YtClient } from "../youtube/api";
 import { GoogleAuthError, refreshAccessToken, type GoogleConfig } from "../youtube/oauth";
-import { channelOf, getEpisode, getStory, log, remoteSize, removeFiles, signedUrl } from "./common";
+import { channelOf, getEpisode, getStory, listChannels, log, remoteSize, removeFiles, signedUrl } from "./common";
 import { transition } from "./episodes";
 
 /** The channel's own Google keys when both are saved, else the app's keys from the environment. */
@@ -18,10 +18,15 @@ export async function googleConfig(channel: ChannelRow): Promise<GoogleConfig> {
 }
 export async function getAccount(channelId: string): Promise<YoutubeAccountRow | null> { return must(await adminDb().from("youtube_accounts").select("*").eq("channel_id", channelId).limit(1))[0] ?? null; }
 
-/** The channel's YouTube refresh token. One saved before channels existed is moved under the channel on first read. */
-export function refreshToken(channel: ChannelRow): Promise<string | null> {
-  const kind = "youtube_refresh_token" as const;
-  return readOrAdopt({ get: (ref) => getSecret(channel.user_id, kind, ref), put: (ref, v) => putSecret(channel.user_id, kind, v, ref), drop: (ref) => dropSecret(channel.user_id, kind, ref) }, channel.id);
+/** The user's oldest channel. The upgrade gave it the YouTube connection that existed before channels. */
+export async function isOriginalChannel(channel: ChannelRow): Promise<boolean> { return (await listChannels(channel.user_id))[0]?.id === channel.id; }
+/** Removes the token saved before channels. Only the original channel may do this, after replacing or disconnecting its connection. */
+export async function dropLegacyToken(channel: ChannelRow) { if (await isOriginalChannel(channel)) await dropSecret(channel.user_id, "youtube_refresh_token", ""); }
+
+/** The channel's YouTube refresh token. One saved before channels existed is moved under the original channel on first read; no other channel can take it. */
+export async function refreshToken(channel: ChannelRow): Promise<string | null> {
+  const kind = "youtube_refresh_token" as const, owns = async () => (await isOriginalChannel(channel)) && (await getAccount(channel.id)) !== null;
+  return readOrAdopt({ get: (ref) => getSecret(channel.user_id, kind, ref), put: (ref, v) => putSecret(channel.user_id, kind, v, ref), drop: (ref) => dropSecret(channel.user_id, kind, ref) }, channel.id, await owns());
 }
 
 export async function youtubeClient(channel: ChannelRow): Promise<YtClient> {
@@ -124,8 +129,7 @@ export async function resumeOpenUploads(deadline: number): Promise<number> {
 
 /** Reads back what YouTube actually did. A video can end up private or removed after a successful upload, and this is how you find out. */
 export async function reconcile(channel: ChannelRow) {
-  const db = adminDb(), recent = must(await db.from("publishing_jobs").select("id, episode_id, youtube_video_id").eq("user_id", channel.user_id).eq("status", "published").gte("published_at", new Date(Date.now() - 14 * 86400_000).toISOString()).order("published_at", { ascending: false }).limit(200)); if (!recent.length) return;
-  const mine = new Set(must(await db.from("episodes").select("id").eq("channel_id", channel.id).in("id", recent.map((j) => j.episode_id))).map((e) => e.id)), jobs = recent.filter((j) => mine.has(j.episode_id)).slice(0, 50); if (!jobs.length) return;
+  const db = adminDb(), jobs = must(await db.from("publishing_jobs").select("id, youtube_video_id, episodes!inner(channel_id)").eq("user_id", channel.user_id).eq("episodes.channel_id", channel.id).eq("status", "published").gte("published_at", new Date(Date.now() - 14 * 86400_000).toISOString()).order("published_at", { ascending: false }).limit(50)); if (!jobs.length) return;
   const found = new Map((await getVideos(await youtubeClient(channel), jobs.map((j) => j.youtube_video_id!))).map((v) => [v.id, v]));
   for (const j of jobs) { const v = found.get(j.youtube_video_id!); ok(await db.from("publishing_jobs").update({ actual_privacy: v?.status?.privacyStatus ?? "removed", youtube_status: v?.status?.rejectionReason ?? v?.status?.uploadStatus ?? null }).eq("id", j.id)); }
 }

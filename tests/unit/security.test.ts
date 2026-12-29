@@ -18,10 +18,18 @@ describe("per-channel secrets", () => {
   it("reads an old refresh token once, then keeps it under the channel", async () => {
     const rows = new Map<string, string>([["", encrypt("old-token", "u1:youtube_refresh_token:", KEY)]]), ctx = (ref: string) => `u1:youtube_refresh_token:${ref}`;
     const store = { get: async (ref: string) => { const c = rows.get(ref); return c === undefined ? null : decrypt(c, ctx(ref), KEY); }, put: async (ref: string, v: string) => void rows.set(ref, encrypt(v, ctx(ref), KEY)), drop: async (ref: string) => void rows.delete(ref) };
-    expect(await readOrAdopt(store, "ch1")).toBe("old-token");
+    expect(await readOrAdopt(store, "ch1", true)).toBe("old-token");
     expect([...rows.keys()]).toEqual(["ch1"]); expect(decrypt(rows.get("ch1")!, ctx("ch1"), KEY)).toBe("old-token");
-    expect(await readOrAdopt(store, "ch1")).toBe("old-token");
-    expect(await readOrAdopt({ get: async () => null, put: async () => { throw new Error("must not write"); }, drop: async () => { throw new Error("must not drop"); } }, "ch2")).toBeNull();
+    expect(await readOrAdopt(store, "ch1", true)).toBe("old-token");
+    expect(await readOrAdopt({ get: async () => null, put: async () => { throw new Error("must not write"); }, drop: async () => { throw new Error("must not drop"); } }, "ch2", true)).toBeNull();
+  });
+  it("never gives the old token to a channel that did not own it", async () => {
+    const rows = new Map<string, string>([["", "legacy"]]), store = { get: async (ref: string) => rows.get(ref) ?? null, put: async (ref: string, v: string) => void rows.set(ref, v), drop: async (ref: string) => void rows.delete(ref) };
+    expect(await readOrAdopt(store, "ch2", false)).toBeNull(); expect([...rows.entries()]).toEqual([["", "legacy"]]);
+  });
+  it("sees a token another request just moved", async () => {
+    let reads = 0; const store = { get: async (ref: string) => (ref === "ch1" && reads++ > 0 ? "moved" : null), put: async () => {}, drop: async () => {} };
+    expect(await readOrAdopt(store, "ch1", true)).toBe("moved");
   });
 });
 

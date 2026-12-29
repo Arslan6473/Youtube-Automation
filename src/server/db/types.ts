@@ -10,7 +10,9 @@ import type { TtsProviderId } from "@/engine/audio/tts/types";
 type Stamps = { created_at: string; updated_at: string };
 type Owned = { id: string; user_id: string };
 /** Row, plus the columns an insert must supply. Everything else has a database default. */
-type Table<Row, Required extends keyof Row> = { Row: Row; Insert: Pick<Row, Required> & Partial<Row>; Update: Partial<Row>; Relationships: [] };
+type Table<Row, Required extends keyof Row, Rel extends unknown[] = []> = { Row: Row; Insert: Pick<Row, Required> & Partial<Row>; Update: Partial<Row>; Relationships: Rel };
+/** Lets a select embed the episode (`episodes!inner(...)`), which is how upload jobs are filtered by channel. */
+type ToEpisode = [{ foreignKeyName: "publishing_jobs_episode_id_fkey"; columns: ["episode_id"]; isOneToOne: false; referencedRelation: "episodes"; referencedColumns: ["id"] }];
 
 export type StoryHead = Omit<Story, "scenes">;
 export type Privacy = "private" | "unlisted" | "public";
@@ -46,7 +48,7 @@ export type Database = {
       audio_assets: Table<AudioRow, "user_id" | "episode_id" | "beat_id" | "source" | "fingerprint" | "duration_sec" | "path">;
       ai_providers: Table<AiProviderRow, "user_id" | "kind" | "label" | "model">;
       youtube_accounts: Table<YoutubeAccountRow, "user_id" | "channel_id" | "youtube_channel_id" | "channel_title">;
-      publishing_jobs: Table<PublishingJobRow, "user_id" | "episode_id">;
+      publishing_jobs: Table<PublishingJobRow, "user_id" | "episode_id", ToEpisode>;
       generation_jobs: Table<GenerationJobRow, "user_id" | "episode_id" | "kind">;
       channels: Table<ChannelRow, "user_id">;
       generation_logs: Table<LogRow, "user_id" | "message">;
