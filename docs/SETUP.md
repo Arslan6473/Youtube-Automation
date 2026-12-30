@@ -6,7 +6,7 @@ Follow the steps in order. Steps 1 to 4 give you a working studio. Steps 5 and 6
 
 1. Create a free project at [supabase.com](https://supabase.com/dashboard).
 2. Open **SQL Editor**, paste all of `supabase/migrations/20261217000000_init.sql` and run it. It creates the tables, security rules, functions and a private storage bucket named `media`. With the CLI: `supabase link`, then `supabase db push`.
-   Then do the same with `supabase/migrations/20261229000000_channels.sql`. It adds channels, so one account can run several YouTube channels. Run the files in that order.
+   Then do the same with `supabase/migrations/20261229000000_channels.sql`. It adds channels, so one account can run several YouTube channels. Then `supabase/migrations/20261230000000_channel_ai_keys.sql` (each channel's own AI keys) and `supabase/migrations/20261231000000_urdu.sql` (Urdu channels cannot use Kokoro). Run the files in that order.
 3. Open **Authentication > URL Configuration** and set **Site URL** to your app's address.
 4. Copy the project URL, the publishable (or anon) key and the secret (or service_role) key from **Project Settings > API Keys**.
 
@@ -16,7 +16,7 @@ After you create your own account in step 3, turn off **Allow new users to sign 
 
 Create a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Use a project without billing, so it can never charge you. [Groq](https://console.groq.com/keys) and [OpenRouter](https://openrouter.ai/keys) also work. Any OpenAI-compatible API can be added on the **AI Providers** page.
 
-The same Gemini key enables Gemini voices.
+The same Gemini key enables Gemini voices. Urdu channels need it: only Gemini speaks Urdu here. A line Gemini will not say in Urdu is read as Hindi from the same text, and the episode log records it.
 
 ## 3. Vercel
 

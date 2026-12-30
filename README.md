@@ -27,9 +27,9 @@ cp .env.example .env.local   # then fill in the required values
 npm run dev
 ```
 
-Run `supabase/migrations/20261217000000_init.sql` in the Supabase SQL editor first, then `supabase/migrations/20261229000000_channels.sql`, then `supabase/migrations/20261230000000_channel_ai_keys.sql`.
+Run `supabase/migrations/20261217000000_init.sql` in the Supabase SQL editor first, then `supabase/migrations/20261229000000_channels.sql`, then `supabase/migrations/20261230000000_channel_ai_keys.sql`, then `supabase/migrations/20261231000000_urdu.sql`.
 
-**Upgrading an existing install:** run `supabase/migrations/20261229000000_channels.sql`, then `supabase/migrations/20261230000000_channel_ai_keys.sql`, in the Supabase SQL editor before you deploy this version (skip the first if it already ran; the second is safe to run again). The second lets each channel have its own AI keys; existing keys stay shared by every channel. It turns your settings into your first channel and keeps your episodes, YouTube connection and saved keys. Until it has run, the app sends you to the setup page with this instruction. To add more YouTube channels, see [Add a channel](docs/SETUP.md#7-add-a-channel). Without an AI key, local development uses a few prewritten scripts. Production never does.
+**Upgrading an existing install:** run `supabase/migrations/20261229000000_channels.sql`, then `supabase/migrations/20261230000000_channel_ai_keys.sql`, in the Supabase SQL editor before you deploy this version (skip the first if it already ran; the second is safe to run again), then `supabase/migrations/20261231000000_urdu.sql` (safe to run again; it stops a channel from being set to Urdu with Kokoro). The second lets each channel have its own AI keys; existing keys stay shared by every channel. It turns your settings into your first channel and keeps your episodes, YouTube connection and saved keys. Until it has run, the app sends you to the setup page with this instruction. To add more YouTube channels, see [Add a channel](docs/SETUP.md#7-add-a-channel). Without an AI key, local development uses a few prewritten scripts. Production never does.
 
 Full instructions: **[docs/SETUP.md](docs/SETUP.md)** (Supabase, Vercel, Google Cloud, YouTube, cron, cloud renderer). If something fails: **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)**. Design and security: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
@@ -55,7 +55,8 @@ APP_URL=https://your-app.vercel.app WORKER_SECRET=... npm run worker
 - **YouTube** allows a project 100 uploads a day by default.
 - **AI free tiers** change without notice. Add two providers so one can take over.
 - **A Google AI Plus or Pro subscription does not include API use.** Create a free API key in [AI Studio](https://aistudio.google.com/apikey) instead.
-- **Voices.** Kokoro speaks English and reads Roman Urdu with an English accent. It cannot read Hindi script. Use Gemini TTS or your own recordings for natural Urdu or Hindi.
+- **Voices.** Kokoro speaks English and reads Roman Urdu with an English accent. It cannot read Hindi or Urdu script. Use Gemini TTS or your own recordings for natural Urdu or Hindi.
+- **Urdu.** Choose **Urdu (اردو)** as a channel's language on **Automation Settings**. Stories, titles and subtitles are then in Urdu script, with a few English search keywords in the title and tags. Urdu is voiced by Gemini TTS only, so the channel needs a Gemini key on **AI Providers** (its own or a shared one); without one, its episodes fail with a message saying so. Kokoro is hidden for Urdu. If Gemini cannot say a line in Urdu, that line is read as Hindi from the same text (spoken Urdu and Hindi are understood by the same listeners), and the episode's log says how many lines were read in each language. Subtitles use Noto Nastaliq Urdu.
 - **Firefox and Safari** may lack an H.264 encoder. The app then uses ffmpeg in the browser, which is several times slower. Use Chrome or Edge.
 
 ## Commands
@@ -68,4 +69,4 @@ APP_URL=https://your-app.vercel.app WORKER_SECRET=... npm run worker
 | `npm run test:render` | Renders real MP4 files in Chrome and checks them with ffprobe |
 | `npm run test:e2e` | The whole product against real Postgres, PostgREST and Supabase Auth in Docker, with stand-ins for Google and storage. Add `-- --full` for Kokoro and the ffmpeg fallback |
 
-The Kokoro library and ffmpeg wrapper in `public/vendor` are unmodified builds of [kokoro-js](https://github.com/hexgrad/kokoro) (Apache-2.0) and [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) (MIT).
+The Kokoro library and ffmpeg wrapper in `public/vendor` are unmodified builds of [kokoro-js](https://github.com/hexgrad/kokoro) (Apache-2.0) and [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) (MIT). `public/fonts/noto-nastaliq-urdu-arabic.woff2` is the Arabic-script subset of [Noto Nastaliq Urdu](https://github.com/notofonts/nastaliq) from Google Fonts, under the SIL Open Font License 1.1 (`public/fonts/noto-nastaliq-urdu-OFL.txt`).
