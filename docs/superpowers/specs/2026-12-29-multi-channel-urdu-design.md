@@ -79,9 +79,10 @@ Chosen: 1. The owner wants them run together, and copies multiply the weekly upk
 ### Video formats
 
 - **Comedy:** unchanged engine.
-- **Tech:** the same cartoon engine with a tech prompt: one idea per video, a correct explanation, a joke, and on-screen labels. New props and a "screen" background for gadgets.
-- **City:** a new photo-story renderer: 6 to 10 freely licensed photos from Wikimedia Commons (no key needed), slow pan and zoom, Urdu narration and subtitles, a map pin card. Photo credits go in the description, as the licences require. The script must carry real narration (history, facts, food) so it is not a slideshow.
-- **Trending:** the YouTube API's most-popular list for Pakistan picks a topic; the cartoon cast reacts to it in an original sketch. Topics about real people, politics, religion or tragedy are skipped.
+- **Characters are Cocabora's only (owner decision, 2026-12-30).** The cartoon cast (Bilal, Sana, Uncle Rafiq, Ammi, Zoya, Mr. Whiskers, Captain Oops) appears only on the comedy channel. Tech, City and Trending show no characters and no people at all.
+- **Tech:** an animated explainer made of motion graphics: icons, devices, diagrams, arrows and on-screen Urdu labels that build up scene by scene, with Urdu narration. One idea per video and a correct explanation. No money, investing, crypto or health advice.
+- **City:** a photo story: 6 to 10 freely licensed photos from Wikimedia Commons (no key needed), slow pan and zoom, an animated map pin card, Urdu narration and subtitles. Photos of crowds are skipped so no identifiable people are shown. Photo credits go in the description, as the licences require. The script carries real narration (history, facts, food) so it is not a slideshow.
+- **Trending:** the YouTube API's most-popular list for Pakistan picks a topic; the video is an original animated explainer in the Tech style (icons, kinetic text, charts), never clips or thumbnails from the source videos. Topics about real people, politics, religion or tragedy are skipped.
 
 ### Per-channel AI keys and choosing a kind now (added 2026-12-30, owner request)
 
