@@ -95,9 +95,8 @@ export async function startGoogle() {
       const urdu = ask.includes('Language value: "ur"') && /Urdu script/.test(ask); s.storyLanguages.push(urdu ? "ur" : "en");
       const story = { ...(urdu ? MOCK_URDU_TEMPLATES[0] : MOCK_TEMPLATES[n])([cast[0], cast[1]], {}), category, language: urdu ? "ur" : "en", durationSec: 40, characters: [cast[0].slug, cast[1].slug] }; void mockStory;
       // After every template has been used once, later English stories get a fresh title and summary, so the app's repeat check accepts them.
-      // Later Urdu stories get a fresh Urdu title and summary, made of random Urdu letters.
-      const uw = () => Array.from({ length: 4 }, () => "ابپتٹجچدڈرسشفقکگلمنوہی"[randomBytes(1)[0] % 22]).join("");
-      if (urdu && s.urdu++ > 0) Object.assign(story, { title: `${uw()} ${uw()} ${uw()} | Urdu ${randomBytes(3).toString("hex")}`, summary: `${uw()} ${uw()} ${uw()} ${uw()} ${uw()}۔` });
+      // Later Urdu stories get a fresh English title and summary.
+      if (urdu && s.urdu++ > 0) { const w = () => randomBytes(4).toString("hex"); Object.assign(story, { title: `Fresh Urdu ${w()} | Urdu Cartoon`, summary: `${w()} ${w()} ${w()} ${w()} ${w()}.` }); }
       if (!urdu && s.seed > MOCK_TEMPLATES.length) { const w = () => randomBytes(4).toString("hex"); Object.assign(story, { title: `Fresh Idea ${w()}`, summary: `${w()} ${w()} ${w()} ${w()} ${w()}.` }); }
       return json(res, 200, { choices: [{ message: { content: "```json\n" + JSON.stringify(story) + "\n```" } }] });
     }

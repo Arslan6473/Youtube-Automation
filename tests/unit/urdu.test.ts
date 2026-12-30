@@ -17,18 +17,18 @@ describe("Urdu story prompt", () => {
   it("asks for Urdu script, spoken Urdu and English search keywords, and keeps the monetization rules", () => {
     const p = buildStoryPrompt(request({ language: "ur" }));
     expect(p.user).toContain('Language value: "ur"'); expect(p.user).toMatch(/Urdu script/); expect(p.user).toMatch(/natural spoken Urdu/); expect(p.user).toMatch(/English search keywords/);
-    expect(p.user).toMatch(/cast names written in Urdu script/); expect(p.user).not.toMatch(/Devanagari script\. Title/);
+    expect(p.user).toMatch(/cast names written in Urdu script/); expect(p.user).not.toMatch(/Devanagari script\. Title/); expect(p.system).toMatch(/title, summary, metadata\.description, tags and hashtags are always in plain English/);
     expect(p.system).toMatch(/must be original/); expect(p.system).toMatch(/Nothing distressing/); expect(p.system).toMatch(/No real medical, legal, financial/); expect(p.user).toMatch(/Kind of ending for this episode: \S/);
     expect((p.system.length + p.user.length) / 3.6).toBeLessThan(3800);
   });
   it("is chosen only for Urdu", () => {
     for (const language of ["en", "hi", "hinglish"] as const) expect(buildStoryPrompt(request({ language })).user).not.toMatch(/Urdu script/);
   });
-  it("the Urdu mock story is valid, written in Urdu script, and gets English keywords on YouTube", () => {
+  it("the Urdu mock story is valid, speaks in Urdu script, and has an English title, description and tags", () => {
     const s = mockStory(request({ language: "ur" }));
     expect(parseStory(JSON.stringify(s), CAST).language).toBe("ur"); expect(checkStory(s, CAST)).toEqual([]);
     for (const b of s.scenes.flatMap((x) => x.beats)) if (b.text) { expect(b.text).toMatch(URDU); expect(b.text).not.toMatch(/[A-Za-z\u0900-\u097F]/); }
-    expect(s.title).toMatch(URDU); const m = metadataFromStory(s); expect(m.tags).toContain("urdu cartoon"); expect(m.tags.some((t) => URDU.test(t))).toBe(true);
+    const m = metadataFromStory(s); expect(m.tags).toContain("urdu cartoon"); for (const t of [m.title, m.description, ...m.tags]) expect(t).not.toMatch(URDU);
     const tl = buildTimeline(s); expect(tl.dialogue.length).toBeGreaterThan(5);
   });
   it("pauses longer after an Urdu full stop", () => {

@@ -15,15 +15,15 @@ export type StoryRequest = {
 
 const LANGUAGE_RULES: Record<Language, string> = {
   en: "Write dialogue in natural spoken English.",
-  hinglish: "Write dialogue in casual Roman-script Urdu/Hinglish mixed with English, the way friends text each other. Use Latin letters only. Keep title and metadata in the same style.",
-  hi: "Write dialogue in natural conversational Hindi using Devanagari script. Title may mix Hindi and English.",
+  hinglish: "Write dialogue in casual Roman-script Urdu/Hinglish mixed with English, the way friends text each other. Use Latin letters only.",
+  hi: "Write dialogue in natural conversational Hindi using Devanagari script.",
   ur: [
-    "Write every spoken line, the title, summary, hook, punchline and metadata.description in Urdu script (Perso-Arabic letters as used in Pakistan, ready for Nastaliq). Never use Roman letters or Devanagari in them.",
+    "Write every spoken line, the hook and the punchline in Urdu script (Perso-Arabic letters as used in Pakistan, ready for Nastaliq). Never use Roman letters or Devanagari in them.",
     "Use natural spoken Urdu, the way a family in Lahore or Karachi talks at home: short, warm and casual, not formal or bookish. Everyday English loanwords (فون، آفس، وائی فائی) are fine, written in Urdu script.",
     "Use Urdu punctuation: ۔ to end a sentence, ، for a comma, ؟ for a question.",
     "Inside dialogue, call the characters by their cast names written in Urdu script. The character fields stay the slugs.",
-    "title: an Urdu title, which may end with a short English search phrase after a | (for example: | Urdu Cartoon). metadata.tags: 3 to 5 Urdu tags plus 3 to 5 English search keywords such as urdu cartoon or funny cartoon. Hashtags may mix Urdu and English.",
-    "Scene descriptions and backgroundDescription may stay in English; they are never shown.",
+    "metadata.tags: include English search keywords such as urdu cartoon or funny cartoon.",
+    "Scene descriptions and backgroundDescription stay in English; they are never shown.",
   ].join(" "),
 };
 
@@ -69,6 +69,7 @@ DIRECTION
 - pauseAfterMs: 100-250 for fast banter, 500-900 before a punchline.
 - Use sfx only where it sells a joke, 3 to 8 in total.
 - camera.focus is the slug of the character that matters most, or null.
+- Whatever language the dialogue is in, title, summary, metadata.description, tags and hashtags are always in plain English (Latin letters). The title may name the language, for example "| Urdu Cartoon".
 - metadata.description is 1-2 inviting sentences without hashtags. Hashtags start with #.
 
 Reply with JSON matching this schema:

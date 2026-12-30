@@ -130,7 +130,7 @@ try {
     await page.goto(`${APP}/automation`); await page.getByText("Urdu is spoken by Gemini TTS").waitFor(); assert.equal(await page.getByLabel("Voice provider").locator('option[value="kokoro"]').count(), 0); await shot("automation-urdu");
     await page.goto(`${APP}/audio`); await page.getByLabel("Voice provider").waitFor(); assert.equal(await page.getByLabel("Voice provider").locator('option[value="kokoro"]').count(), 0);
     google.state.refuseUrdu = 1; const from = google.state.tts.length, r = await post(page, "/api/episodes/generate", urduEpisode); assert.equal(r.status, 200, JSON.stringify(r.body)); const id = r.body.id;
-    assert.equal(google.state.storyLanguages.at(-1), "ur", "the writer was not asked for Urdu script"); assert.match(sql(`select title from episodes where id='${id}'`), /[\u0600-\u06FF]/);
+    assert.equal(google.state.storyLanguages.at(-1), "ur", "the writer was not asked for Urdu script"); assert.doesNotMatch(sql(`select title from episodes where id='${id}'`), /[\u0600-\u06FF]/, "an Urdu episode's title is not in English");
     const w = await worker(); assert.equal(w.code, 0, w.out); assert.match(w.out, /Rendered 1, published 0/); assert.equal(status(id), "awaiting_approval");
     // One request per speaker (the free tier allows only a few a day); the refused speaker's batch is asked again as Hindi.
     const tts = google.state.tts.slice(from), batch = tts.find((x) => !x.ok), speakers = +sql(`select count(distinct b->>'character') from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`), lines = +sql(`select count(*) from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`);

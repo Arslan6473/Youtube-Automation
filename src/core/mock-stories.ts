@@ -103,8 +103,8 @@ export const MOCK_TEMPLATES = [plant, battery, gym];
 
 /** The plant story in Urdu script, for Urdu channels in development and tests. */
 const urduPlant: Template = (c) => ({
-  title: "پودا تو نقلی نکلا | Urdu Cartoon",
-  summary: "ایک سال تک پودے کو پانی دیا گیا، پھر پتہ چلا کہ وہ پلاسٹک کا ہے۔",
+  title: "The Plant Was Fake All Along | Urdu Cartoon",
+  summary: "A plant is watered for a whole year before anyone notices it is plastic.",
   hook: "خبردار! کوئی میرے پودے کے پاس سانس نہ لے۔", punchline: "اصلی پودا دروازہ روکنے کے کام آ رہا تھا۔", musicMood: "desi_groove",
   scenes: [
     scene(c, "living_room", "A tidy living room with one very shiny plant", ["left", "right"], [
@@ -125,7 +125,7 @@ const urduPlant: Template = (c) => ({
       [0, "وہ بدصورت سا؟ وہ دروازہ روک کر کھڑا ہے۔", { expression: "smug", action: "shrug", sfx: "boing", pauseAfterMs: 500 }],
     ], { camera: { move: "punch_in", focus: c[1]!.slug } }),
   ],
-  metadata: { description: "ایک سال کی محنت، اور بدلے میں کھمبیاں۔ funny urdu cartoon", tags: ["مزاحیہ کارٹون", "پودا", "urdu cartoon", "funny cartoon"], hashtags: ["#Shorts", "#UrduCartoon", "#مزاح"] },
+  metadata: { description: "A whole year of hard work, and all it grew was mushrooms. A funny Urdu cartoon.", tags: ["funny urdu cartoon", "plant", "urdu cartoon", "funny cartoon"], hashtags: ["#Shorts", "#UrduCartoon", "#Funny"] },
 });
 export const MOCK_URDU_TEMPLATES = [urduPlant];
 
