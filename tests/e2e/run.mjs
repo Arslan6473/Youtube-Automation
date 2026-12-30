@@ -133,14 +133,14 @@ try {
     assert.equal(google.state.storyLanguages.at(-1), "ur", "the writer was not asked for Urdu script"); assert.match(sql(`select title from episodes where id='${id}'`), /[\u0600-\u06FF]/);
     const w = await worker(); assert.equal(w.code, 0, w.out); assert.match(w.out, /Rendered 1, published 0/); assert.equal(status(id), "awaiting_approval");
     // One request per speaker (the free tier allows only a few a day); the refused speaker's batch is asked again as Hindi.
-    const tts = google.state.tts.slice(from), refused = tts.find((x) => !x.ok), speakers = +sql(`select count(distinct b->>'character') from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`), lines = +sql(`select count(*) from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`);
+    const tts = google.state.tts.slice(from), batch = tts.find((x) => !x.ok) // the refused one, speakers = +sql(`select count(distinct b->>'character') from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`), lines = +sql(`select count(*) from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`);
     console.log(`      Gemini voice requests for this episode: ${tts.length} (${speakers} speakers, ${lines} lines, 1 batch refused in Urdu)`);
-    assert.ok(refused && refused.lang === "ur" && refused.lines.length > 1, JSON.stringify(tts)); assert.deepEqual(tts.filter((x) => x.lang === "hi").map((x) => x.lines), [refused.lines], "the refused Urdu batch was not retried as Hindi from the same text");
+    assert.ok(batch && batch.lang === "ur" && batch.lines.length > 1, JSON.stringify(tts)); assert.deepEqual(tts.filter((x) => x.lang === "hi").map((x) => x.lines), [batch.lines], "the refused Urdu batch was not retried as Hindi from the same text");
     assert.ok(tts.filter((x) => x.ok).length <= speakers, `${tts.length} voice requests for ${speakers} speakers`); assert.equal(tts.length, speakers + 1);
     assert.deepEqual([...new Set(tts.map((x) => x.key))], ["e2e-channel-key"], "Urdu voices did not use the channel's own Gemini key");
-    assert.match(sql(`select string_agg(message, ' | ') from generation_logs where episode_id='${id}' and level='info'`), new RegExp(`spoken in Urdu, ${refused.lines.length} in Hindi`));
+    assert.match(sql(`select string_agg(message, ' | ') from generation_logs where episode_id='${id}' and level='info'`), new RegExp(`spoken in Urdu, ${batch.lines.length} in Hindi`));
     // Every voiced line is kept, so re-rendering spends no Gemini requests at all.
-    assert.equal(sql(`select count(*) from audio_assets where episode_id='${id}' and source='generated'`), String(lines)); assert.equal(sql(`select count(*) from audio_assets where episode_id='${id}' and provider='gemini:hi'`), String(refused.lines.length));
+    assert.equal(sql(`select count(*) from audio_assets where episode_id='${id}' and source='generated'`), String(lines)); assert.equal(sql(`select count(*) from audio_assets where episode_id='${id}' and provider='gemini:hi'`), String(batch.lines.length));
     const before = google.state.tts.length; assert.equal((await post(page, `/api/episodes/${id}/action`, { action: "rerender" })).status, 200);
     const again = await worker(); assert.equal(again.code, 0, again.out); assert.match(again.out, /Rendered 1, published 0/); assert.equal(status(id), "awaiting_approval"); assert.equal(google.state.tts.length, before, "a re-render asked Gemini again");
     await page.goto(`${APP}/episodes/${id}`); await page.waitForFunction(() => document.querySelector("video")?.readyState >= 1); await shot("episode-urdu");
