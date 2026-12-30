@@ -7,7 +7,7 @@ import { buildTimeline, type Timeline } from "@/core/timeline";
 import { mixAudio, type MixLevels } from "@/engine/audio/mix";
 import type { TtsProviderId } from "@/engine/audio/tts/types";
 import { envelopesFor, pcmFor, prepareVoices } from "@/engine/pipeline";
-import { loadFonts, renderFrame, type RenderInput } from "@/engine/renderer";
+import { loadFonts, needsRtlFont, renderFrame, type RenderInput } from "@/engine/renderer";
 import { Button, Notice } from "./ui";
 import { cx } from "@/lib/cx";
 
@@ -22,7 +22,7 @@ export function Player({ story, cast, channelId, title, seed, provider, levels, 
   const [voiced, setVoiced] = useState<{ tl: Timeline; env: RenderInput["envelopes"] } | null>(null), [t, setT] = useState(0), [playing, setPlaying] = useState(false), [note, setNote] = useState<string | null>(null), [error, setError] = useState<string | null>(null), [captions, setCaptions] = useState(subtitles);
   const tl = voiced?.tl ?? draft, input = useMemo<RenderInput>(() => ({ timeline: tl, cast, title, envelopes: voiced?.env, subtitles: captions }), [tl, cast, title, voiced, captions]);
 
-  useEffect(() => { let live = true; loadFonts().catch(() => {}).then(() => { const c = canvas.current?.getContext("2d"); if (live && c) renderFrame(c, input, Math.min(t, tl.duration - 0.01)); }); return () => { live = false; }; }, [input, t, tl.duration]);
+  useEffect(() => { let live = true; loadFonts("", needsRtlFont(input)).catch(() => {}).then(() => { const c = canvas.current?.getContext("2d"); if (live && c) renderFrame(c, input, Math.min(t, tl.duration - 0.01)); }); return () => { live = false; }; }, [input, t, tl.duration]);
   const halt = useCallback(() => { src.current?.stop(); src.current = null; setPlaying(false); }, []);
   useEffect(() => () => { src.current?.stop(); void audio.current?.ctx.close(); }, []);
   useEffect(() => {

@@ -18,17 +18,26 @@ const BLEND = 0.16;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const smooth = (x: number) => { const c = clamp(x, 0, 1); return c * c * (3 - 2 * c); };
 
-let fonts: Promise<void> | null = null;
-export function loadFonts(base = ""): Promise<void> {
-  return (fonts ??= (async () => {
+let fonts: Promise<void> | null = null, urduFont: Promise<void> | null = null;
+/** Text in this render that is drawn right to left, so its font must be loaded first. */
+export const needsRtlFont = (input: Pick<RenderInput, "title" | "timeline">) => isRtl(input.title) || input.timeline.dialogue.some((d) => isRtl(d.text));
+/**
+ * Loads the caption fonts. The Urdu font (Noto Nastaliq Urdu, SIL OFL 1.1, licence next to the file) is fetched only for
+ * renders with right-to-left text, so English and Hindi never wait for it or fail because of it. An Urdu render whose
+ * font cannot load fails rather than drawing boxes.
+ */
+export function loadFonts(base = "", rtl = false): Promise<void> {
+  const latin = (fonts ??= (async () => {
     const faces = [
       new FontFace("Baloo 2", `url(${base}/fonts/baloo2-latin.woff2)`, { weight: "400 800" }),
       new FontFace("Baloo 2", `url(${base}/fonts/baloo2-devanagari.woff2)`, { weight: "400 800", unicodeRange: "U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF" }),
-      // Urdu captions and titles (SIL OFL 1.1, licence next to the file). Only its Arabic-script subset is shipped.
-      new FontFace("Noto Nastaliq Urdu", `url(${base}/fonts/noto-nastaliq-urdu-arabic.woff2)`, { weight: "400 700", unicodeRange: "U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFC" }),
     ];
     for (const f of await Promise.all(faces.map((x) => x.load()))) document.fonts.add(f);
   })().catch((e) => { fonts = null; throw e; }));
+  if (!rtl) return latin;
+  const urdu = (urduFont ??= new FontFace("Noto Nastaliq Urdu", `url(${base}/fonts/noto-nastaliq-urdu-arabic.woff2)`, { weight: "400 700", unicodeRange: "U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFC" })
+    .load().then((f) => { document.fonts.add(f); }).catch((e: Error) => { urduFont = null; throw new Error(`The Urdu subtitle font could not be loaded: ${e.message}`); }));
+  return Promise.all([latin, urdu]).then(() => undefined);
 }
 
 export function actorPose(track: ActorTrack, t: number, clip: DialogueClip | undefined, env: Envelope | undefined): { pose: Pose; x: number; facing: 1 | -1 } | null {
@@ -106,30 +115,51 @@ export function captionGroups(clip: DialogueClip): CaptionGroup[] {
   return out;
 }
 
+/** The lowest point a caption may reach: below it the Shorts player shows the title, channel and buttons. */
+export const CAPTION_SAFE_BOTTOM = 1640;
+
+export type CaptionLayout = { size: number; rtl: boolean; lineHeight: number; lines: { text: string; x: number; drawX: number; word: CaptionGroup["words"][number] }[][]; shiftY: number };
+/**
+ * Sizes, breaks and places one caption group around (0, 0). Urdu words are spaced by their ink, since Nastaliq swashes
+ * (such as ے) reach past a word's advance width, and the block is lifted when its lowest ink would pass the safe bottom.
+ */
+export function layoutCaption(ctx: Ctx, words: CaptionGroup["words"], text: string): CaptionLayout {
+  const rtl = isRtl(text), up = (s: string) => s.toUpperCase();
+  let size = rtl ? 80 : 88;
+  ctx.direction = rtl ? "rtl" : "ltr"; // keeps Urdu punctuation such as ؟ on the correct side of its word
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  const font = () => { ctx.font = textFont(size, rtl); };
+  const measure = (s: string) => { const m = ctx.measureText(s); return rtl ? { w: Math.max(m.width, m.actualBoundingBoxLeft + m.actualBoundingBoxRight), lead: m.actualBoundingBoxLeft, down: m.actualBoundingBoxDescent } : { w: m.width, lead: 0, down: m.actualBoundingBoxDescent }; };
+  font();
+  const space = () => size * 0.26, width = (ws: typeof words) => ws.reduce((a, w) => a + measure(up(w.text)).w, 0) + space() * (ws.length - 1);
+  const groups = balanceLines(words, width, 900);
+  const widest = Math.max(...groups.map(width));
+  if (widest > 900) { size = Math.floor((size * 900) / widest); font(); }
+  const lh = lineHeight(size, rtl);
+  const lines = groups.map((ws) => { const ms = ws.map((w) => measure(up(w.text))), xs = placeWords(ws.map((w) => w.text), ms.map((m) => m.w), space(), rtl); return ws.map((w, i) => ({ text: up(w.text), x: xs[i]!, drawX: xs[i]! + ms[i]!.lead, word: w })); });
+  const lowest = (lines.length - 1) / 2 * lh + Math.max(...groups.at(-1)!.map((w) => measure(up(w.text)).down)) + size * 0.12; // ink plus half the outline
+  return { size, rtl, lineHeight: lh, lines, shiftY: Math.min(0, CAPTION_SAFE_BOTTOM - (CAPTION_Y + lowest)) };
+}
+
 function caption(ctx: Ctx, clip: DialogueClip, t: number): void {
   const groups = captionGroups(clip), g = groups.find((x, i) => t < (groups[i + 1]?.start ?? Infinity)) ?? groups.at(-1);
   if (!g) return;
-  const rtl = isRtl(clip.text);
-  let size = rtl ? 80 : 88;
-  const font = () => { ctx.font = textFont(size, rtl); };
-  const up = (s: string) => s.toUpperCase();
   ctx.save();
-  ctx.direction = rtl ? "rtl" : "ltr"; // keeps Urdu punctuation such as ؟ on the correct side of its word
-  font();
-  const space = () => size * 0.26, width = (ws: typeof g.words) => ws.reduce((a, w) => a + ctx.measureText(up(w.text)).width, 0) + space() * (ws.length - 1);
-  const lines = balanceLines(g.words, width, 900);
-  const widest = Math.max(...lines.map(width));
-  if (widest > 900) { size = Math.floor((size * 900) / widest); font(); }
-  const pop = 0.86 + 0.14 * smooth((t - g.start) / 0.09), lh = lineHeight(size, rtl);
-  ctx.translate(540, CAPTION_Y); ctx.scale(pop, pop);
-  ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
-  lines.forEach((ws, li) => {
-    const y = (li - (lines.length - 1) / 2) * lh, xs = placeWords(ws.map((w) => ctx.measureText(up(w.text)).width), space(), rtl);
-    ws.forEach((w, wi) => {
-      const s = up(w.text), on = t >= w.start && t < w.end, x = xs[wi]!;
-      ctx.strokeStyle = "#140b1e"; ctx.lineWidth = size * 0.24; ctx.strokeText(s, x, y);
-      ctx.fillStyle = on ? "#ffd60a" : "#ffffff"; ctx.fillText(s, x, y);
-    });
+  drawCaption(ctx, layoutCaption(ctx, g.words, clip.text), t, 0.86 + 0.14 * smooth((t - g.start) / 0.09));
+  ctx.restore();
+}
+
+/** Draws a laid-out caption at its place above the Shorts controls. `pop` scales it in as a group appears. */
+export function drawCaption(ctx: Ctx, l: CaptionLayout, t: number, pop = 1): void {
+  ctx.save();
+  ctx.translate(540, CAPTION_Y + l.shiftY); ctx.scale(pop, pop); ctx.lineJoin = "round";
+  l.lines.forEach((ws, li) => {
+    const y = (li - (l.lines.length - 1) / 2) * l.lineHeight;
+    for (const w of ws) {
+      const on = t >= w.word.start && t < w.word.end;
+      ctx.strokeStyle = "#140b1e"; ctx.lineWidth = l.size * 0.24; ctx.strokeText(w.text, w.drawX, y);
+      ctx.fillStyle = on ? "#ffd60a" : "#ffffff"; ctx.fillText(w.text, w.drawX, y);
+    }
   });
   ctx.restore();
 }

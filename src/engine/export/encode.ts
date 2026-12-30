@@ -1,7 +1,7 @@
 import { registerAacEncoder } from "@mediabunny/aac-encoder";
 import { AudioBufferSource, BufferTarget, canEncodeAudio, canEncodeVideo, CanvasSource, Mp4OutputFormat, Output, WebMOutputFormat } from "mediabunny";
 import { VIDEO } from "@/core/vocab";
-import { loadFonts, renderFrame, type RenderInput } from "../renderer";
+import { loadFonts, needsRtlFont, renderFrame, type RenderInput } from "../renderer";
 
 export type ExportPath = "webcodecs" | "ffmpeg";
 export type Capabilities = { h264: boolean; aacNative: boolean; webm: "vp9" | "vp8" | null; path: ExportPath | null; detail: string };
@@ -28,7 +28,7 @@ export async function encodeVideo({ input, audio, onProgress, signal, forcePath 
   if (!route) throw new Error(caps.detail);
   if (route === "ffmpeg" && !caps.webm) throw new Error("The ffmpeg fallback needs VP8 or VP9 encoding");
   const direct = route === "webcodecs";
-  await loadFonts();
+  await loadFonts("", needsRtlFont(input));
   if (direct) await ensureAac();
 
   const canvas = new OffscreenCanvas(DIM.width, DIM.height), ctx = canvas.getContext("2d", { alpha: false })!;

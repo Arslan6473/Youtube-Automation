@@ -18,13 +18,21 @@ export function balanceLines<T>(words: T[], width: (ws: T[]) => number, max: num
 }
 
 /**
- * Left edge of each word for a line centred on x = 0. Left-to-right lines start at the left; right-to-left lines put
- * the first word at the right edge and continue leftwards.
+ * Left edge of each word for a line centred on x = 0. Left-to-right lines start at the left. Right-to-left lines put
+ * the first word at the right edge and continue leftwards, except that consecutive words without right-to-left letters
+ * (English, numbers, and punctuation between them, as in "iPhone 15 Pro") stay one left-to-right run, as bidi text does.
  */
-export function placeWords(widths: number[], space: number, rtl: boolean): number[] {
-  const total = widths.reduce((a, w) => a + w, 0) + space * Math.max(0, widths.length - 1);
-  let x = rtl ? total / 2 : -total / 2;
-  return widths.map((w) => { if (rtl) { x -= w; const at = x; x -= space; return at; } const at = x; x += w + space; return at; });
+export function placeWords(words: string[], widths: number[], space: number, rtl: boolean): number[] {
+  const total = widths.reduce((a, w) => a + w, 0) + space * Math.max(0, widths.length - 1), out: number[] = [];
+  if (!rtl) { let x = -total / 2; for (const w of widths) { out.push(x); x += w + space; } return out; }
+  let right = total / 2;
+  for (let i = 0; i < words.length;) {
+    let j = i + 1; if (!isRtl(words[i]!)) while (j < words.length && !isRtl(words[j]!)) j++; // one unit: words i..j-1
+    const unit = widths.slice(i, j), width = unit.reduce((a, w) => a + w, 0) + space * (unit.length - 1);
+    let x = right - width; for (const w of unit) { out.push(x); x += w + space; }
+    right -= width + space; i = j;
+  }
+  return out;
 }
 
 /** Greedy wrap of a title into lines no wider than `max` (a single long word keeps its own line). */

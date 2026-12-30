@@ -19,8 +19,9 @@ if ((!only || only === "urdu-captions") && CHROME) {
   try {
     const r = await h.page.evaluate(() => window.api.urdu()); writeFileSync(`${out}/urdu-captions.png`, Buffer.from(r.png.split(",")[1], "base64"));
     assert.ok(r.fontReady, "Noto Nastaliq Urdu did not load"); assert.ok(r.captionPixels > 4000, `the Urdu caption drew only ${r.captionPixels} pixels`);
+    assert.equal(r.twoLines, 2, "the long Urdu caption should break into two lines"); assert.ok(r.captionBottom > 1400 && r.captionBottom <= r.safeBottom, `a two-line Urdu caption reaches y=${r.captionBottom}, below the safe limit ${r.safeBottom}`);
     assert.ok(Math.abs(r.nastaliqWidth - r.fallbackWidth) > 20, `Nastaliq and a fallback font measure the same (${r.nastaliqWidth}), so Nastaliq is not drawing`);
-    console.log(`\nurdu-captions:\n  PASS "${r.text}" at ${r.at.toFixed(1)}s: ${r.captionPixels} caption pixels, see tests/output/urdu-captions.png`);
+    console.log(`\nurdu-captions:\n  PASS "${r.text}" at ${r.at.toFixed(1)}s: ${r.captionPixels} caption pixels, two-line caption bottom y=${r.captionBottom} (limit ${r.safeBottom}), see tests/output/urdu-captions.png`);
   } finally { await h.close(); }
 }
 

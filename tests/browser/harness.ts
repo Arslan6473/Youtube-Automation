@@ -1,10 +1,10 @@
 import { PRESET_CHARACTERS } from "@/core/characters";
 import { mockStory } from "@/core/mock-stories";
-import { buildTimeline } from "@/core/timeline";
+import { buildTimeline, timeWords } from "@/core/timeline";
 import { ACTIONS, BACKGROUNDS, EXPRESSIONS } from "@/core/vocab";
 import { paintBackground } from "@/engine/backgrounds";
 import { poseFor } from "@/engine/pose";
-import { loadFonts, renderFrame } from "@/engine/renderer";
+import { CAPTION_SAFE_BOTTOM, drawCaption, layoutCaption, loadFonts, renderFrame } from "@/engine/renderer";
 import { buildCharacter } from "@/engine/rig";
 import { paint } from "@/engine/shapes";
 
@@ -35,12 +35,17 @@ export const api = {
   },
   /** One frame of an Urdu episode with its caption and title card, plus proof that Nastaliq, not a fallback font, drew them. */
   async urdu() {
-    await loadFonts();
+    await loadFonts("", true);
     const story = mockStory({ category: "everyday", language: "ur", durationSec: 40, cast: PRESET_CHARACTERS, recent: [], seed: 0 }), tl = buildTimeline(story), clip = tl.dialogue[1]!, t = Math.min(2.2, (clip.audioStart + clip.audioEnd) / 2);
     const frame = (subtitles: boolean) => { const [f, fx] = canvas(1080, 1920); renderFrame(fx, { timeline: tl, cast: PRESET_CHARACTERS, title: story.title, subtitles }, t); return [f, fx.getImageData(0, 1300, 1080, 460).data] as const; };
     const [shown, a] = frame(true), [, b] = frame(false); let changed = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i]! - b[i]!) + Math.abs(a[i + 1]! - b[i + 1]!) + Math.abs(a[i + 2]! - b[i + 2]!) > 60) changed++;
     const m = document.createElement("canvas").getContext("2d")!, width = (font: string) => { m.font = font; return m.measureText(clip.text).width; };
-    return { text: clip.text, at: t, fontReady: document.fonts.check('700 80px "Noto Nastaliq Urdu"', clip.text), captionPixels: changed, nastaliqWidth: width('700 80px "Noto Nastaliq Urdu"'), fallbackWidth: width("700 80px monospace"), png: shown.toDataURL("image/png") };
+    // A caption long enough for two lines must stay above the Shorts player's bottom controls.
+    // Caption groups are short, so Urdu rarely needs two lines; lay out a long one directly to prove it stays above the controls.
+    const long = "ٹیکنالوجیکل بےوقوفیاں ہمیشہ مسکراہٹوں پریشانیوں کے ساتھ", words = timeWords(long, 0, 3), [, lx] = canvas(1080, 1920), layout = layoutCaption(lx, words, long), twoLines = layout.lines.length;
+    lx.fillStyle = "#cfe3f2"; drawCaption(lx, layout, 0); const on = lx.getImageData(0, 0, 1080, 1920).data; let bottom = 0;
+    for (let i = 0; i < on.length; i += 4) if (on[i] !== 0xcf || on[i + 1] !== 0xe3 || on[i + 2] !== 0xf2) bottom = Math.max(bottom, Math.floor(i / 4 / 1080));
+    return { text: clip.text, at: t, twoLines, captionBottom: bottom, safeBottom: CAPTION_SAFE_BOTTOM, fontReady: document.fonts.check('700 80px "Noto Nastaliq Urdu"', clip.text), captionPixels: changed, nastaliqWidth: width('700 80px "Noto Nastaliq Urdu"'), fallbackWidth: width("700 80px monospace"), png: shown.toDataURL("image/png") };
   },
 };
 Object.assign(window, { api });
