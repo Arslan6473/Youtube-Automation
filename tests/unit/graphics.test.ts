@@ -3,7 +3,8 @@ import { explainerToStory, type ExplainerRequest } from "@/core/explainer";
 import { mockExplainer } from "@/core/mock-stories";
 import { buildTimeline } from "@/core/timeline";
 import { GRAPHIC_ICONS, GRAPHIC_LAYOUTS } from "@/core/vocab";
-import { countUp, graphicSlots } from "@/engine/graphics/explainer";
+import type { Graphic } from "@/core/story";
+import { countUp, graphicSlots, layoutGraphic, placeText, sceneBoxes, type Box, type Measure } from "@/engine/graphics/layout";
 import { ICON_NODES } from "@/engine/graphics/icons";
 import { needsRtlFont } from "@/engine/renderer";
 
@@ -64,5 +65,55 @@ describe("needsRtlFont", () => {
     expect(needsRtlFont({ title: "English", timeline: { ...tl, scenes } })).toBe(true);
     const heading = tl.scenes.map((s, i) => (i === 0 && s.graphic ? { ...s, graphic: { ...s.graphic, heading: "لہریں" } } : s));
     expect(needsRtlFont({ title: "English", timeline: { ...tl, scenes: heading } })).toBe(true);
+  });
+});
+
+// A stand-in for the canvas: Nastaliq is given tall ascent and deep descent, so the checks are on the safe side.
+const measure: Measure = (text, size, rtl) => ({ w: [...text].length * size * (rtl ? 0.5 : 0.55), ascent: size * (rtl ? 1.3 : 0.78), descent: size * (rtl ? 0.8 : 0.3) });
+const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const LONG_UR = "سرور میں محفوظ کیا گیا بہت لمبا پیغام ہے", LONG_EN = "Playing games all day long on a phone";
+const HEAD_UR = "ڈیٹا کا سفر بہت لمبا ہوتا ہے کیونکہ یہ ہر جگہ جاتا", HEAD_EN = "Why your phone gets warm when it charges";
+const ICONS: Graphic["icons"] = ["laptop", "cloud", "server", "smartphone"];
+
+describe("layoutGraphic", () => {
+  const cases: { name: string; g: Graphic }[] = [];
+  for (const layout of GRAPHIC_LAYOUTS) for (let n = 1; n <= 4; n++) for (const [lang, head, long] of [["ur", HEAD_UR, LONG_UR], ["en", HEAD_EN, LONG_EN]] as const) {
+    const icons = ICONS.slice(0, n);
+    cases.push({ name: `${layout} ${n} icons, ${lang} long labels`, g: { layout, heading: head, icons, labels: icons.map(() => long), stat: null, accent: "blue" } });
+    cases.push({ name: `${layout} ${n} icons, ${lang} one short label and a stat`, g: { layout, heading: head.slice(0, 12), icons, labels: [long.slice(0, 6)], stat: "2.4 GHz", accent: "blue" } });
+    cases.push({ name: `${layout} ${n} icons, no labels`, g: { layout, heading: head, icons, labels: [], stat: null, accent: "blue" } });
+  }
+  for (const { name, g } of cases) {
+    it(`${name}: every text fits its box, above the captions and clear of tiles and other text`, () => {
+      const l = layoutGraphic(g, measure), { tiles, texts } = sceneBoxes(l);
+      for (const b of texts) {
+        expect(b.x).toBeGreaterThanOrEqual(60 - 0.5); expect(b.x + b.w).toBeLessThanOrEqual(1020 + 0.5);
+        expect(b.y).toBeGreaterThanOrEqual(180); expect(b.y + b.h).toBeLessThanOrEqual(1430 + 0.5);
+        for (const t of tiles) expect(overlap(b, t)).toBe(false);
+      }
+      for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) expect(overlap(texts[i]!, texts[j]!)).toBe(false);
+      for (const p of [l.heading, l.big, ...l.labels]) if (p) { expect(p.f.lines.length).toBeLessThanOrEqual(2); expect(p.f.lines.join(" ")).not.toMatch(/undefined|null/); }
+    });
+  }
+
+  it("places only the labels that exist, and nothing for missing or blank ones", () => {
+    const g: Graphic = { layout: "steps", heading: "Four steps", icons: ICONS, labels: ["Only one"], stat: null, accent: "pink" };
+    expect(layoutGraphic(g, measure).labels.map((p) => p?.f.lines.join(" ") ?? null)).toEqual(["Only one", null, null, null]);
+    const blanks: Graphic = { ...g, layout: "cycle", labels: ["", "  ", "Third"] };
+    expect(layoutGraphic(blanks, measure).labels.map((p) => p?.f.lines.join(" ") ?? null)).toEqual([null, null, "Third", null]);
+    expect(placeText(measure, undefined, { x: 540, align: "center", maxW: 300, start: 50, top: 500, bottom: 600, anchor: "top" })).toBeNull();
+  });
+
+  it("shrinks a label to one line rather than wrapping when its band is short", () => {
+    const p = placeText(measure, LONG_UR, { x: 540, align: "center", maxW: 280, start: 48, top: 1319, bottom: 1430, anchor: "top", pill: true })!;
+    expect(p.box.y + p.box.h).toBeLessThanOrEqual(1430);
+    expect(p.f.lines.length).toBeLessThanOrEqual(2);
+  });
+
+  it("uses the stat as the big text when there is one, else the heading", () => {
+    const g: Graphic = { layout: "stat", heading: "آدھی دنیا آن لائن", icons: ["globe", "wifi", "signal"], labels: [LONG_UR], stat: null, accent: "teal" };
+    const l = layoutGraphic(g, measure);
+    expect(l.heading).toBeNull(); expect(l.big?.f.lines.join(" ")).toBe(g.heading);
+    expect(layoutGraphic({ ...g, stat: "90%" }, measure).big?.f.lines).toEqual(["90%"]);
   });
 });

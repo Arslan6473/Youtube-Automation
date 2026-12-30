@@ -49,7 +49,7 @@
 - Produces (in `src/core/vocab.ts`):
   - `TECH_TOPICS = ["how_it_works", "gadgets", "internet", "ai", "phone_tips", "online_safety", "space_tech", "future_tech"] as const`, `TechTopic`, `TECH_TOPIC_LABELS: Record<TechTopic, string>`
   - `GRAPHIC_LAYOUTS = ["hero", "steps", "compare", "cycle", "stat", "list"] as const`, `GraphicLayout`
-  - `GRAPHIC_ICONS` — 32 object-only icon ids, exactly: `smartphone, laptop, cpu, wifi, cloud, battery, lock, key, camera, globe, signal, settings, lightbulb, zap, satellite, server, database, mouse, keyboard, headphones, watch, rocket, shield, eye, bug, code, chart, clock, bluetooth, gamepad, monitor, router`
+  - `GRAPHIC_ICONS` — 32 object-only icon ids, exactly: `smartphone, laptop, cpu, wifi, cloud, battery, lock, key, camera, globe, signal, settings, lightbulb, zap, satellite, server, database, mouse, keyboard, headphones, watch, rocket, shield, eye, bug, code, chart, clock, antenna, gamepad, monitor, router`
   - `ACCENTS = ["blue", "green", "orange", "pink", "purple", "teal"] as const`
 - Produces (in `src/core/story.ts`): `graphicSchema = z.object({ layout: z.enum(GRAPHIC_LAYOUTS), heading: text(48), icons: z.array(z.enum(GRAPHIC_ICONS)).min(1).max(4), labels: z.array(text(40)).max(4), stat: z.string().trim().max(12).nullable(), accent: z.enum(ACCENTS) })`, `type Graphic`; `sceneSchema` gains `graphic: graphicSchema.optional()`.
 - Produces (in `src/core/timeline.ts`): `TimelineScene` gains `graphic?: Graphic`.

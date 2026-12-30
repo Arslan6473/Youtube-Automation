@@ -77,12 +77,14 @@ export const api = {
       g("hero", "One Big Idea", ["rocket", "satellite", "globe", "signal"], ["Launch", "Orbit", "Earth", "Signal"], null, "purple"),
       g("stat", "آدھی دنیا آن لائن", ["globe"], ["لوگ انٹرنیٹ استعمال کرتے ہیں"], null, "teal"),
       g("list", "Phone Safety Tips", ["lock", "shield", "eye", "bug"], ["Use a screen lock", "Update apps", "Check permissions", "Avoid strange links"], null, "blue"),
-      g("cycle", "Two-way", ["wifi", "router"], [], null, "orange"),
+      g("cycle", "Two-way", ["wifi", "antenna"], [], null, "orange"),
+      g("cycle", "ڈیٹا کا پورا چکر", ["laptop", "cloud", "server", "smartphone"], ["لیپ ٹاپ سے بھیجا گیا پیغام", "کلاؤڈ میں محفوظ کیا گیا", "سرور میں محفوظ کیا گیا ڈیٹا", "فون پر واپس آنے والا"], null, "teal"),
+      g("stat", "آدھی دنیا روزانہ انٹرنیٹ استعمال کرتی ہے اور یہ بڑھ رہا ہے", ["globe", "wifi", "signal"], ["دنیا بھر کے لوگ روزانہ انٹرنیٹ استعمال کرتے ہیں"], null, "purple"),
     ];
-    const [sheet, sx] = canvas(4 * 270, 2 * 480), [f, fx] = canvas(1080, 1920), full: string[] = [];
+    const [sheet, sx] = canvas(5 * 270, 2 * 480), [f, fx] = canvas(1080, 1920), full: string[] = [];
     cases.forEach((c, i) => {
       fx.setTransform(1, 0, 0, 1, 0, 0); drawGraphicScene(fx, c, 6, 8, 6);
-      sx.drawImage(f, (i % 4) * 270, Math.floor(i / 4) * 480, 268, 478); full.push(f.toDataURL("image/png"));
+      sx.drawImage(f, (i % 5) * 270, Math.floor(i / 5) * 480, 268, 478); full.push(f.toDataURL("image/png"));
     });
     return { sheet: sheet.toDataURL("image/png"), full };
   },

@@ -37,7 +37,7 @@ if (only === "tech-frames" && CHROME) {
       r.full.forEach((u, i) => console.log("  ", save(`tech-${lang}-${i + 1}-${r.scenes[i]}.png`, u)));
     }
     const e = await h.page.evaluate(() => window.api.techEdge());
-    console.log(`tech edge cases: ${save("tech-edge-sheet.png", e.sheet)}`); [1, 2].forEach((i) => save(`tech-edge-${i + 1}.png`, e.full[i])); // the long Urdu steps and the Urdu cycle, full size
+    console.log(`tech edge cases: ${save("tech-edge-sheet.png", e.sheet)}`); [1, 2, 8, 9].forEach((i) => save(`tech-edge-${i + 1}.png`, e.full[i])); // long Urdu steps, Urdu cycles, Urdu stat without a number, full size
     const c = await h.page.evaluate(() => window.api.comedyHash());
     console.log(`comedy frames fingerprint: ${c.hash} (${save("tech-comedy-check.png", c.png)})`);
   } finally { await h.close(); }

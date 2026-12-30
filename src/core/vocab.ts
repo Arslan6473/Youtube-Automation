@@ -25,7 +25,7 @@ export type GraphicLayout = (typeof GRAPHIC_LAYOUTS)[number];
 /** Object-only icons (never people) the explainer may show. */
 export const GRAPHIC_ICONS = [
   "smartphone", "laptop", "cpu", "wifi", "cloud", "battery", "lock", "key", "camera", "globe", "signal", "settings", "lightbulb", "zap", "satellite", "server",
-  "database", "mouse", "keyboard", "headphones", "watch", "rocket", "shield", "eye", "bug", "code", "chart", "clock", "bluetooth", "gamepad", "monitor", "router",
+  "database", "mouse", "keyboard", "headphones", "watch", "rocket", "shield", "eye", "bug", "code", "chart", "clock", "antenna", "gamepad", "monitor", "router",
 ] as const;
 export type GraphicIcon = (typeof GRAPHIC_ICONS)[number];
 export const ACCENTS = ["blue", "green", "orange", "pink", "purple", "teal"] as const;
