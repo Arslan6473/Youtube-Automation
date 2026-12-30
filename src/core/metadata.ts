@@ -35,7 +35,7 @@ export function normalizeMetadata(m: VideoMetadata): VideoMetadata {
 export function metadataFromStory(story: Story): VideoMetadata {
   const hashtags = [...story.metadata.hashtags];
   if (!hashtags.some((h) => /shorts/i.test(h))) hashtags.unshift("#Shorts");
-  return normalizeMetadata({ title: story.title, description: story.metadata.description, tags: [...story.metadata.tags, "cartoon", "animation", "comedy"], hashtags });
+  return normalizeMetadata({ title: story.title, description: story.metadata.description, tags: [...story.metadata.tags, ...(story.language === "ur" ? ["urdu cartoon", "urdu comedy"] : []), "cartoon", "animation", "comedy"], hashtags });
 }
 
 export function fullDescription(m: VideoMetadata): string {

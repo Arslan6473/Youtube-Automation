@@ -133,7 +133,7 @@ export const beatId = (scene: number, beat: number) => `s${scene}b${beat}`;
 
 // ---------------------------------------------------------------- originality
 
-const STOP = new Set("a an and the of to in on for with is are was be it his her their he she they who that this but when by from as at into gets get after before every whole one day while then their them about over only just how what why has have had been will can not all out up down very ka ki ke hai ko se aur".split(" "));
+const STOP = new Set("a an and the of to in on for with is are was be it his her their he she they who that this but when by from as at into gets get after before every whole one day while then their them about over only just how what why has have had been will can not all out up down very ka ki ke hai ko se aur اور میں ہیں نہیں بھی لیے ساتھ کیا تھا تھی والا والی".split(" "));
 function tokens(s: string): Set<string> {
   return new Set(s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)).map((w) => w.replace(/(ing|ed|es|s)$/, "")));
 }

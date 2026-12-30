@@ -10,10 +10,10 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   unexpected: "Unexpected situations", absurd: "Absurd comedy",
 };
 
-export const LANGUAGES = ["en", "hinglish", "hi"] as const;
+export const LANGUAGES = ["en", "hinglish", "hi", "ur"] as const;
 export type Language = (typeof LANGUAGES)[number];
 export const LANGUAGE_LABELS: Record<Language, string> = {
-  en: "English", hinglish: "Roman Urdu / Hinglish", hi: "Hindi (Devanagari)",
+  en: "English", hinglish: "Roman Urdu / Hinglish", hi: "Hindi (Devanagari)", ur: "Urdu (اردو)",
 };
 
 export const EXPRESSIONS = [

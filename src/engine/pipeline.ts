@@ -3,17 +3,19 @@ import type { CastMember } from "@/core/characters";
 import { beatId, type Story } from "@/core/story";
 import { buildTimeline, type Timeline } from "@/core/timeline";
 import { validateVideo, type VideoReport } from "@/core/validate-video";
-import { VIDEO } from "@/core/vocab";
+import { VIDEO, type Language } from "@/core/vocab";
 import { mixAudio, type MixLevels } from "./audio/mix";
 import { decodeAudio, durationOf, peakOf, type Pcm } from "./audio/pcm";
 import { speak, ttsProviders, type TtsProviderId } from "./audio/tts";
+import { spokenLanguageNote } from "./audio/tts/urdu";
 import { encodeVideo, type ExportPath } from "./export/encode";
 import { envelopeOf, type Envelope } from "./lipsync";
 import type { RenderInput } from "./renderer";
 
 export type Stage = "audio" | "render" | "validation";
 export type Progress = { stage: Stage; fraction: number; note: string };
-export type VoiceTake = { pcm: Pcm; source: "saved" | "generated" };
+/** `language` is what a generated take was spoken in, which can differ from the story's (Hindi for an Urdu line). */
+export type VoiceTake = { pcm: Pcm; source: "saved" | "generated"; language?: Language };
 
 export type VoiceOptions = {
   story: Story; cast: CastMember[]; provider: TtsProviderId;
@@ -51,7 +53,8 @@ export async function prepareVoices(o: VoiceOptions): Promise<{ voices: Record<s
       }
       const member = o.cast.find((c) => c.slug === l.character);
       if (!member) throw new Error(`Character "${l.character}" no longer exists`);
-      voices[l.id] = { pcm: await speak(o.provider, { text: l.text, voice: member.voice, language: o.story.language, tempo, channelId: o.channelId }), source: "generated" };
+      const pcm = await speak(o.provider, { text: l.text, voice: member.voice, language: o.story.language, tempo, channelId: o.channelId });
+      voices[l.id] = { pcm, source: "generated", language: pcm.spokenAs ?? o.story.language };
       if (!voices[l.id]!.pcm.samples.length) throw new Error(`The voice provider returned silence for "${l.text}"`);
     }
   };
@@ -70,7 +73,8 @@ export async function prepareVoices(o: VoiceOptions): Promise<{ voices: Record<s
 }
 
 export type ProduceOptions = VoiceOptions & { title: string; seed: number; levels?: MixLevels; subtitles?: boolean; forcePath?: ExportPath };
-export type Produced = { blob: Blob; thumbnail: Blob; report: VideoReport; timeline: Timeline; voices: Record<string, VoiceTake>; path: ExportPath };
+/** `voiceNote` says which language the voices were spoken in when that is worth logging (Urdu, or a Hindi fallback). */
+export type Produced = { blob: Blob; thumbnail: Blob; report: VideoReport; timeline: Timeline; voices: Record<string, VoiceTake>; path: ExportPath; voiceNote: string | null };
 
 export const envelopesFor = (voices: Record<string, VoiceTake>): Record<string, Envelope> => Object.fromEntries(Object.entries(voices).map(([id, v]) => [id, envelopeOf(v.pcm.samples, v.pcm.sampleRate)]));
 export const pcmFor = (voices: Record<string, VoiceTake>): Record<string, Pcm> => Object.fromEntries(Object.entries(voices).map(([id, v]) => [id, v.pcm]));
@@ -87,5 +91,6 @@ export async function produceEpisode(o: ProduceOptions): Promise<Produced> {
   const report = await validateVideo(new BlobSource(blob), blob.size);
   if (!report.ok) throw new Error(`The rendered file failed validation: ${report.problems.join("; ")}`);
   o.onProgress?.({ stage: "validation", fraction: 1, note: "Verified" });
-  return { blob, thumbnail, report, timeline, voices, path };
+  const voiceNote = spokenLanguageNote(o.story.language, Object.values(voices).flatMap((v) => (v.source === "generated" && v.language ? [v.language] : [])));
+  return { blob, thumbnail, report, timeline, voices, path, voiceNote };
 }

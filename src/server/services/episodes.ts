@@ -5,12 +5,14 @@ import type { CastMember } from "@/core/characters";
 import { metadataFromStory, normalizeMetadata, type VideoMetadata } from "@/core/metadata";
 import { beatId, checkStory, storySchema, type Story } from "@/core/story";
 import { canTransition, type EpisodeStatus } from "@/core/status";
+import { voiceProblem } from "@/core/tts-languages";
 import { CATEGORIES, type Category, type Language } from "@/core/vocab";
+import type { TtsProviderId } from "@/engine/audio/tts/types";
 import type { EpisodeRow } from "../db/types";
 import { writeStory } from "../ai/write-story";
 import { HttpError } from "../http";
 import { adminDb, isDuplicate, must, ok } from "../supabase";
-import { providersFor } from "./ai";
+import { geminiKey, providersFor } from "./ai";
 import { channelOf, getCast, getEpisode, getStory, log, removeFiles, toCast } from "./common";
 
 export type NewEpisode = { channelId: string; category: Category | "mix"; language: Language; durationSec: number; characters: string[]; premise?: string | null; slot?: { date: string; publishAt: Date } };
@@ -44,9 +46,12 @@ async function cancelRender(episodeId: string) { ok(await adminDb().from("genera
 export async function generateStory(userId: string, episodeId: string, deadline?: number): Promise<EpisodeRow> {
   const db = adminDb(), current = await getEpisode(userId, episodeId);
   // Every caller (generate, retry, the daily run) stops here for a channel whose format is not built, before the episode changes.
-  if (!isBuilt((await channelOf(current)).kind)) throw new HttpError(409, `${NOT_BUILT_NOTICE}. This channel makes no comedy episodes.`);
+  const channel = await channelOf(current);
+  if (!isBuilt(channel.kind)) throw new HttpError(409, `${NOT_BUILT_NOTICE}. This channel makes no comedy episodes.`);
   let ep = await transition(current, "generating"), jobId: string | null = null, stage: "story" | "scenes" = "story";
   try {
+    // An Urdu episode that could never be voiced fails now, before it spends the writer's quota.
+    const voice = await voiceCheck(userId, ep.channel_id, ep.language, channel.tts_provider); if (voice) throw new Error(voice);
     jobId = must(await db.from("generation_jobs").insert({ user_id: userId, episode_id: ep.id, kind: "story", status: "running", stage, runner: "server", attempts: 1, max_attempts: 1, lease_until: new Date(Date.now() + 310_000).toISOString() }).select("id").single()).id;
     const all = must(await db.from("characters").select("*").eq("user_id", userId).eq("active", true).order("created_at")).map(toCast);
     const picked = ep.requested_characters.length ? all.filter((c) => ep.requested_characters.includes(c.slug)) : all;
@@ -71,6 +76,12 @@ export async function generateStory(userId: string, episodeId: string, deadline?
     await log(userId, ep.id, stage, "error", message);
     throw new HttpError(502, message);
   }
+}
+
+/** Why this channel cannot voice an Urdu episode (Kokoro, or Gemini without a key), or null. Other languages are not checked here. */
+export async function voiceCheck(userId: string, channelId: string, language: Language, provider: TtsProviderId): Promise<string | null> {
+  if (language !== "ur") return null;
+  return voiceProblem(language, provider, provider !== "gemini" || !!(await geminiKey(userId, channelId)));
 }
 
 async function saveStory(ep: EpisodeRow, story: Story, cast: CastMember[]) {

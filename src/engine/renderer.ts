@@ -5,6 +5,7 @@ import { BG, backgroundBitmap } from "./backgrounds";
 import { mouthAt, type Envelope } from "./lipsync";
 import { blend, blinkAt, poseFor, seedOf, type Pose } from "./pose";
 import { buildCharacter } from "./rig";
+import { balanceLines, isRtl, lineHeight, placeWords, textFont, wrapWords } from "./text-layout";
 import { ell, paint, path } from "./shapes";
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -23,6 +24,8 @@ export function loadFonts(base = ""): Promise<void> {
     const faces = [
       new FontFace("Baloo 2", `url(${base}/fonts/baloo2-latin.woff2)`, { weight: "400 800" }),
       new FontFace("Baloo 2", `url(${base}/fonts/baloo2-devanagari.woff2)`, { weight: "400 800", unicodeRange: "U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF" }),
+      // Urdu captions and titles (SIL OFL 1.1, licence next to the file). Only its Arabic-script subset is shipped.
+      new FontFace("Noto Nastaliq Urdu", `url(${base}/fonts/noto-nastaliq-urdu-arabic.woff2)`, { weight: "400 700", unicodeRange: "U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFC" }),
     ];
     for (const f of await Promise.all(faces.map((x) => x.load()))) document.fonts.add(f);
   })().catch((e) => { fonts = null; throw e; }));
@@ -97,7 +100,7 @@ export function captionGroups(clip: DialogueClip): CaptionGroup[] {
     const len = [...w.text].length;
     if (cur.length >= 4 || (cur.length && chars + len > 20)) flush();
     cur.push(w); chars += len + 1;
-    if (/[.!?।]$/.test(w.text)) flush();
+    if (/[.!?।۔؟]$/.test(w.text)) flush();
   }
   flush();
   return out;
@@ -106,31 +109,27 @@ export function captionGroups(clip: DialogueClip): CaptionGroup[] {
 function caption(ctx: Ctx, clip: DialogueClip, t: number): void {
   const groups = captionGroups(clip), g = groups.find((x, i) => t < (groups[i + 1]?.start ?? Infinity)) ?? groups.at(-1);
   if (!g) return;
-  let size = 88;
-  const font = () => { ctx.font = `800 ${size}px "Baloo 2", sans-serif`; };
+  const rtl = isRtl(clip.text);
+  let size = rtl ? 80 : 88;
+  const font = () => { ctx.font = textFont(size, rtl); };
   const up = (s: string) => s.toUpperCase();
+  ctx.save();
+  ctx.direction = rtl ? "rtl" : "ltr"; // keeps Urdu punctuation such as ؟ on the correct side of its word
   font();
   const space = () => size * 0.26, width = (ws: typeof g.words) => ws.reduce((a, w) => a + ctx.measureText(up(w.text)).width, 0) + space() * (ws.length - 1);
-  let lines = [g.words];
-  if (width(g.words) > 900 && g.words.length > 1) {
-    let best = 1, diff = Infinity;
-    for (let i = 1; i < g.words.length; i++) { const d = Math.abs(width(g.words.slice(0, i)) - width(g.words.slice(i))); if (d < diff) { diff = d; best = i; } }
-    lines = [g.words.slice(0, best), g.words.slice(best)];
-  }
+  const lines = balanceLines(g.words, width, 900);
   const widest = Math.max(...lines.map(width));
   if (widest > 900) { size = Math.floor((size * 900) / widest); font(); }
-  const pop = 0.86 + 0.14 * smooth((t - g.start) / 0.09);
-  ctx.save();
+  const pop = 0.86 + 0.14 * smooth((t - g.start) / 0.09), lh = lineHeight(size, rtl);
   ctx.translate(540, CAPTION_Y); ctx.scale(pop, pop);
   ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
   lines.forEach((ws, li) => {
-    let x = -width(ws) / 2; const y = (li - (lines.length - 1) / 2) * size * 1.02;
-    for (const w of ws) {
-      const s = up(w.text), on = t >= w.start && t < w.end;
+    const y = (li - (lines.length - 1) / 2) * lh, xs = placeWords(ws.map((w) => ctx.measureText(up(w.text)).width), space(), rtl);
+    ws.forEach((w, wi) => {
+      const s = up(w.text), on = t >= w.start && t < w.end, x = xs[wi]!;
       ctx.strokeStyle = "#140b1e"; ctx.lineWidth = size * 0.24; ctx.strokeText(s, x, y);
       ctx.fillStyle = on ? "#ffd60a" : "#ffffff"; ctx.fillText(s, x, y);
-      x += ctx.measureText(s).width + space();
-    }
+    });
   });
   ctx.restore();
 }
@@ -138,14 +137,14 @@ function caption(ctx: Ctx, clip: DialogueClip, t: number): void {
 function titleCard(ctx: Ctx, title: string, t: number): void {
   const k = smooth(t / 0.2) * (1 - smooth((t - 2.5) / 0.25));
   if (k <= 0) return;
+  const rtl = isRtl(title), size = rtl ? 54 : 62, lh = rtl ? 96 : 70;
   ctx.save();
-  ctx.font = `800 62px "Baloo 2", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  const lines: string[] = [];
-  for (const w of title.split(/\s+/)) { const last = lines.at(-1); if (last !== undefined && ctx.measureText(`${last} ${w}`).width < 820) lines[lines.length - 1] = `${last} ${w}`; else lines.push(w); }
-  const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 84, h = lines.length * 70 + 44;
+  ctx.font = textFont(size, rtl); ctx.direction = rtl ? "rtl" : "ltr"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const lines = wrapWords(title, (s) => ctx.measureText(s).width, 820);
+  const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 84, h = lines.length * lh + 44;
   ctx.translate(540, 290 - (1 - k) * 70); ctx.globalAlpha = k; ctx.rotate(-0.02);
   ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w, h, 26); ctx.fillStyle = "#ffd60a"; ctx.fill(); ctx.strokeStyle = "#140b1e"; ctx.lineWidth = 8; ctx.stroke();
-  ctx.fillStyle = "#140b1e"; lines.forEach((l, i) => ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * 70 + 5));
+  ctx.fillStyle = "#140b1e"; lines.forEach((l, i) => ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * lh + 5));
   ctx.restore();
 }
 

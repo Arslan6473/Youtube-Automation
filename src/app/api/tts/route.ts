@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GEMINI_VOICES } from "@/core/characters";
+import { speechStyle, URDU_NEEDS_GEMINI_KEY } from "@/core/tts-languages";
 import { LANGUAGES } from "@/core/vocab";
 import { env } from "@/server/env";
 import { HttpError, route, uuid } from "@/server/http";
@@ -13,8 +14,8 @@ const body = z.object({ text: z.string().min(1).max(200), voice: z.enum(GEMINI_V
 /** Proxies Gemini text to speech so the key stays on the server. Returns WAV. */
 export const POST = route({ allow: ["user", "worker"], body, rate: [120, 600] }, async ({ body: b, actor }) => {
   const key = actor.kind === "user" ? await geminiKey(actor.userId, b.channelId ? (await getChannel(actor.userId, b.channelId)).id : null) : await workerKey(b.channelId);
-  if (!key) throw new HttpError(409, "Gemini TTS needs a Gemini API key. Add one on the AI Providers page.");
-  const style = b.language === "hi" ? "lively conversational Hindi" : b.language === "hinglish" ? "casual Hindi/Urdu written in Roman letters" : "a lively cartoon comedy tone";
+  if (!key) throw new HttpError(409, b.language === "ur" ? URDU_NEEDS_GEMINI_KEY : "Gemini TTS needs a Gemini API key. Add one on the AI Providers page.");
+  const style = speechStyle(b.language, b.text);
   const res = await fetch(`${env.googleApi() ?? "https://generativelanguage.googleapis.com"}/v1beta/interactions`, { method: "POST", signal: AbortSignal.timeout(50_000), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts", input: [{ type: "user_input", content: [{ type: "text", text: `Say in ${style}: ${b.text}` }] }], response_format: { type: "audio" }, generation_config: { speech_config: [{ voice: b.voice }] } }) });
   const raw = await res.json().catch(() => null);
   if (!res.ok) throw new HttpError(res.status === 429 ? 429 : 502, `Gemini TTS: ${res.status === 429 ? "the free-tier limit was reached. Try later or switch the voice provider." : String(raw?.error?.message ?? res.status).slice(0, 300)}`);

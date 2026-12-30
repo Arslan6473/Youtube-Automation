@@ -101,12 +101,40 @@ const gym: Template = (c) => ({
 
 export const MOCK_TEMPLATES = [plant, battery, gym];
 
+/** The plant story in Urdu script, for Urdu channels in development and tests. */
+const urduPlant: Template = (c) => ({
+  title: "پودا تو نقلی نکلا | Urdu Cartoon",
+  summary: "ایک سال تک پودے کو پانی دیا گیا، پھر پتہ چلا کہ وہ پلاسٹک کا ہے۔",
+  hook: "خبردار! کوئی میرے پودے کے پاس سانس نہ لے۔", punchline: "اصلی پودا دروازہ روکنے کے کام آ رہا تھا۔", musicMood: "desi_groove",
+  scenes: [
+    scene(c, "living_room", "A tidy living room with one very shiny plant", ["left", "right"], [
+      [0, "خبردار! کوئی میرے پودے کے پاس سانس نہ لے۔", { expression: "angry", action: "point", sfx: "record_scratch" }],
+      [1, "تم صبح سے اس پودے سے باتیں کر رہے ہو۔", { expression: "confused" }],
+      [0, "پورا ایک سال ہو گیا، ایک پتا بھی نہیں گرا۔", { expression: "smug" }],
+      [1, "ایک بھی پتا نہیں؟ پورے ایک سال میں؟", { expression: "confused", pauseAfterMs: 500 }],
+      [0, "میرے ہاتھ میں جادو ہے۔ پودے میری عزت کرتے ہیں۔", { expression: "happy", action: "wave", sfx: "ding" }],
+    ], { transition: "cut" }),
+    scene(c, "living_room", "Closer on the plant and its label", ["left", "right"], [
+      [1, "تو پھر اس پتے پر میڈ اِن فیکٹری کیوں لکھا ہے؟", { expression: "surprised", action: "point", pauseAfterMs: 600 }],
+      [0, "یہ اس کا خاندانی نام ہے۔", { expression: "scared" }],
+      [1, "تم ایک سال سے پلاسٹک کو پانی دے رہے ہو!", { expression: "laughing", action: "laugh", sfx: "rimshot" }],
+      [0, "تو پھر سارا پانی کون پی رہا تھا؟", { expression: "scared", action: "gasp", sfx: "gasp_sting", pauseAfterMs: 700 }],
+      [1, "قالین۔ قالین پر کھمبیاں اُگ آئی ہیں۔", { expression: "surprised" }],
+      [0, null, { expression: "crying", action: "facepalm", sfx: "sad_trombone" }],
+      [1, "اور جو اصلی پودا میں نے تمہیں دیا تھا، وہ کہاں ہے؟", { expression: "angry" }],
+      [0, "وہ بدصورت سا؟ وہ دروازہ روک کر کھڑا ہے۔", { expression: "smug", action: "shrug", sfx: "boing", pauseAfterMs: 500 }],
+    ], { camera: { move: "punch_in", focus: c[1]!.slug } }),
+  ],
+  metadata: { description: "ایک سال کی محنت، اور بدلے میں کھمبیاں۔ funny urdu cartoon", tags: ["مزاحیہ کارٹون", "پودا", "urdu cartoon", "funny cartoon"], hashtags: ["#Shorts", "#UrduCartoon", "#مزاح"] },
+});
+export const MOCK_URDU_TEMPLATES = [urduPlant];
+
 export function mockStory(r: StoryRequest): Story {
   const a = r.cast[r.seed % r.cast.length]!;
   const b = r.cast.find((c) => c.slug !== a.slug) ?? a;
   if (a.slug === b.slug) throw new Error("The mock writer needs at least two characters");
   const used = new Set(r.recent.map((x) => x.title));
-  const all = MOCK_TEMPLATES.map((t) => t([a, b], r));
+  const all = (r.language === "ur" ? MOCK_URDU_TEMPLATES : MOCK_TEMPLATES).map((t) => t([a, b], r));
   const pick = all.find((s) => !used.has(s.title)) ?? all[r.seed % all.length]!;
   const n = r.recent.length;
   return { ...pick, title: used.has(pick.title) ? `${pick.title} (take ${n + 1})` : pick.title, category: r.category, language: r.language, durationSec: r.durationSec, characters: [a.slug, b.slug] };

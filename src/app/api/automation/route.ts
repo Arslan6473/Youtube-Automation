@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isTimeZone } from "@/core/schedule";
 import { CATEGORIES, LANGUAGES, VIDEO } from "@/core/vocab";
-import { ttsLanguages } from "@/core/tts-languages";
+import { KOKORO_URDU, providerForSettings, ttsLanguages } from "@/core/tts-languages";
 import { HttpError, route, uuid } from "@/server/http";
 import { getChannel, workerHealth } from "@/server/services/common";
 import { getAccount } from "@/server/services/publishing";
@@ -15,6 +15,10 @@ const body = z.object({
 export const PATCH = route({ body }, async ({ body: { channelId, ...b }, actor }) => {
   const channel = await getChannel(actor.userId, channelId), next = { ...channel, ...b };
   if (next.character_slugs.length === 1) throw new HttpError(400, "Choose at least two characters, or none to use everyone");
+  // Kokoro has no Urdu: asking for both is refused, and a Kokoro channel switched to Urdu moves to Gemini.
+  const voice = providerForSettings(next.language, next.tts_provider, b.tts_provider !== undefined);
+  if (!voice) throw new HttpError(400, KOKORO_URDU);
+  if (voice !== next.tts_provider) b.tts_provider = next.tts_provider = voice;
   if (!ttsLanguages[next.tts_provider].includes(next.language)) throw new HttpError(400, "The selected voice provider cannot speak this language. Choose Gemini TTS or the babble voice.");
   if (next.enabled && next.mode === "automatic") {
     const w = await workerHealth(); if (!w.ready) throw new HttpError(409, `Automatic mode needs a working cloud renderer. ${w.detail}.`);
@@ -22,4 +26,5 @@ export const PATCH = route({ body }, async ({ body: { channelId, ...b }, actor }
   }
   if (b.privacy && b.privacy !== "private" && !(await getAccount(channel.id))?.public_enabled) throw new HttpError(409, "Enable public publishing on the YouTube page first");
   ok(await adminDb().from("channels").update(b).eq("id", channel.id).eq("user_id", actor.userId));
+  return { tts_provider: next.tts_provider };
 });

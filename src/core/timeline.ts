@@ -23,7 +23,7 @@ const SILENT: Partial<Record<Action, number>> = { faint: 1.4, dance: 1.8, jump: 
 /** Splits a clip into per-word timings weighted by length, so captions track speech without an aligner. */
 export function timeWords(text: string, start: number, end: number): Word[] {
   const words = text.split(/\s+/).filter(Boolean);
-  const weights = words.map((w) => [...w].length + 2 + (/[,;:]$/.test(w) ? 2 : /[.!?…।]$/.test(w) ? 3 : 0));
+  const weights = words.map((w) => [...w].length + 2 + (/[,;:،؛]$/.test(w) ? 2 : /[.!?…।۔؟]$/.test(w) ? 3 : 0));
   const total = weights.reduce((a, b) => a + b, 0);
   let t = start;
   return words.map((w, i) => {

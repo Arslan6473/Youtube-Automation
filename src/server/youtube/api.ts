@@ -35,7 +35,7 @@ export type UploadSpec = { metadata: VideoMetadata; privacy: "private" | "unlist
 export function videoBody(s: UploadSpec, now = Date.now()) {
   const scheduled = s.privacy === "public" && s.publishAt && Date.parse(s.publishAt) > now + 5 * 60_000;
   return {
-    snippet: { title: s.metadata.title, description: fullDescription(s.metadata), tags: s.metadata.tags, categoryId: "23", defaultLanguage: s.language === "hi" ? "hi" : "en", defaultAudioLanguage: s.language === "en" ? "en" : "hi" },
+    snippet: { title: s.metadata.title, description: fullDescription(s.metadata), tags: s.metadata.tags, categoryId: "23", defaultLanguage: s.language === "ur" || s.language === "hi" ? s.language : "en", defaultAudioLanguage: s.language === "en" || s.language === "ur" ? s.language : "hi" },
     status: { privacyStatus: scheduled ? "private" : s.privacy, ...(scheduled ? { publishAt: new Date(s.publishAt!).toISOString() } : {}), selfDeclaredMadeForKids: s.madeForKids, containsSyntheticMedia: false, embeddable: true, license: "youtube" },
   };
 }

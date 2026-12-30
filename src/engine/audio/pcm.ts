@@ -1,5 +1,9 @@
-/** Mono PCM passed between voice providers and the mixer. */
-export type Pcm = { samples: Float32Array; sampleRate: number };
+import type { Language } from "@/core/vocab";
+/**
+ * Mono PCM passed between voice providers and the mixer.
+ * `spokenAs` is set when a voice spoke another language than asked, such as Hindi for an Urdu line.
+ */
+export type Pcm = { samples: Float32Array; sampleRate: number; spokenAs?: Language };
 
 export const durationOf = (p: Pcm) => p.samples.length / p.sampleRate;
 

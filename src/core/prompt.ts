@@ -17,6 +17,14 @@ const LANGUAGE_RULES: Record<Language, string> = {
   en: "Write dialogue in natural spoken English.",
   hinglish: "Write dialogue in casual Roman-script Urdu/Hinglish mixed with English, the way friends text each other. Use Latin letters only. Keep title and metadata in the same style.",
   hi: "Write dialogue in natural conversational Hindi using Devanagari script. Title may mix Hindi and English.",
+  ur: [
+    "Write every spoken line, the title, summary, hook, punchline and metadata.description in Urdu script (Perso-Arabic letters as used in Pakistan, ready for Nastaliq). Never use Roman letters or Devanagari in them.",
+    "Use natural spoken Urdu, the way a family in Lahore or Karachi talks at home: short, warm and casual, not formal or bookish. Everyday English loanwords (فون، آفس، وائی فائی) are fine, written in Urdu script.",
+    "Use Urdu punctuation: ۔ to end a sentence, ، for a comma, ؟ for a question.",
+    "Inside dialogue, call the characters by their cast names written in Urdu script. The character fields stay the slugs.",
+    "title: an Urdu title, which may end with a short English search phrase after a | (for example: | Urdu Cartoon). metadata.tags: 3 to 5 Urdu tags plus 3 to 5 English search keywords such as urdu cartoon or funny cartoon. Hashtags may mix Urdu and English.",
+    "Scene descriptions and backgroundDescription may stay in English; they are never shown.",
+  ].join(" "),
 };
 
 // Random constraints push the model away from its favourite premises.

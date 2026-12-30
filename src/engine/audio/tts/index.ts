@@ -9,5 +9,6 @@ export const ttsProviders: Record<TtsProviderId, TtsProvider> = { kokoro: kokoro
 
 /** One entry point so every provider returns trimmed audio at a matching level. */
 export async function speak(provider: TtsProviderId, req: TtsRequest): Promise<Pcm> {
-  return normalize(trimSilence(await ttsProviders[provider].synthesize(req)));
+  const raw = await ttsProviders[provider].synthesize(req), out = normalize(trimSilence(raw));
+  return raw.spokenAs ? { ...out, spokenAs: raw.spokenAs } : out;
 }

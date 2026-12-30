@@ -34,7 +34,7 @@ export async function runRenderJob(o: { episodeId?: string; onProgress?: (p: Run
     const urls = await send({ op: "upload-urls" }) as { video: string; thumbnail: string }, up = (f: number) => show({ episodeId: job.episodeId, title: job.title, stage: "upload", fraction: f, note: `Saving ${(r.blob.size / 1048576).toFixed(1)} MB` });
     up(0); await putFile(urls.thumbnail, r.thumbnail); await putFile(urls.video, r.blob, up);
     tell({ stage: "validation", fraction: 0.8, note: "Server is checking the stored file" }); clearInterval(beat);
-    return { episodeId: job.episodeId, publishingJobId: (await send({ op: "complete" }) as { publishingJobId: string | null }).publishingJobId };
+    return { episodeId: job.episodeId, publishingJobId: (await send({ op: "complete", ...(r.voiceNote ? { voiceNote: r.voiceNote } : {}) }) as { publishingJobId: string | null }).publishingJobId };
   } catch (e) {
     const message = stop.signal.aborted ? "Rendering was cancelled" : (e as Error).message;
     await send({ op: "fail", stage: last.stage, error: message, permanent: (e as Error).name === "LengthError" }).catch(() => {}); // already recorded when the server rejected it

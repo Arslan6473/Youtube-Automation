@@ -12,10 +12,10 @@ export function babble(text: string, base: number, speed: number, rate = 24000):
   for (const w of text.toLowerCase().split(/\s+/).filter(Boolean)) {
     const vowels = [...w.normalize("NFD")].flatMap((c) => (VOWELS[c] ? [VOWELS[c]] : []));
     const units = vowels.length ? vowels : Array.from({ length: Math.max(1, Math.round([...w].length / 2)) }, (_, i) => Object.values(VOWELS)[(w.charCodeAt(0) + i) % 5]!);
-    units.forEach((f, i) => syl.push({ f, gap: i === units.length - 1 ? (/[.!?।]$/.test(w) ? 0.2 : /,$/.test(w) ? 0.12 : 0.05) : 0.012 }));
+    units.forEach((f, i) => syl.push({ f, gap: i === units.length - 1 ? (/[.!?।۔؟]$/.test(w) ? 0.2 : /[,،]$/.test(w) ? 0.12 : 0.05) : 0.012 }));
   }
   const len = 0.105 / speed, total = syl.reduce((a, s) => a + len + s.gap / speed, 0.05), out = new Float32Array(Math.ceil(total * rate));
-  let at = 0; const question = /\?\s*$/.test(text);
+  let at = 0; const question = /[?؟]\s*$/.test(text);
   syl.forEach((s, i) => {
     const k = i / Math.max(1, syl.length - 1), f0 = base * (1 + 0.1 * Math.sin(i * 2.3) + (question ? 0.25 * k * k : -0.12 * k)), n = Math.floor(len * rate), o = Math.floor(at * rate);
     for (let j = 0; j < n; j++) {

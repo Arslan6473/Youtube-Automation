@@ -8,7 +8,7 @@ import { HttpError, type Actor } from "../http";
 import { dropSecret } from "../secrets";
 import { adminDb, BUCKET, must, ok } from "../supabase";
 import { channelOf, getCast, getEpisode, getStory, log, remoteSize, removeFiles, signedUrl, signedUrls, workerHealth } from "./common";
-import { savedTakes } from "./episodes";
+import { savedTakes, voiceCheck } from "./episodes";
 import { enqueuePublish } from "./publishing";
 
 /** Leases one render job and returns everything the browser pipeline needs. */
@@ -17,17 +17,21 @@ export async function claimRender(actor: Actor, episodeId?: string) {
   ok(await db.rpc("sweep_stale_jobs", {}));
   const job = must(await db.rpc("claim_render_job", { p_runner: actor.kind === "worker" ? "worker" : "browser", p_user: actor.kind === "user" ? actor.userId : null, p_episode: episodeId ?? null }))[0];
   if (!job) return null;
+  let stage: Stage = "render", permanent = false;
   try {
     const ep = await getEpisode(job.user_id, job.episode_id), story = await getStory(ep), cast = await getCast(ep), s = await channelOf(ep);
     if (!story) throw new Error("The script is missing");
     const missing = story.characters.filter((c) => !cast.some((m) => m.slug === c)); if (missing.length) throw new Error(`Missing characters: ${missing.join(", ")}`);
     const takes = await savedTakes(ep, story, cast), urls = await signedUrls(takes.map((t) => t.path));
+    // An Urdu episode without a voice that speaks Urdu fails for good with the fix in its message; retrying cannot help.
+    const unvoiced = story.scenes.flatMap((sc) => sc.beats).filter((b) => b.text).length > takes.length, voice = unvoiced ? await voiceCheck(ep.user_id, ep.channel_id, story.language, s.tts_provider) : null;
+    if (voice) { stage = "audio"; permanent = true; throw new Error(voice); }
     await log(ep.user_id, ep.id, "audio", "info", `Render started ${actor.kind === "worker" ? "on the cloud renderer" : "in the browser"} (attempt ${job.attempts} of ${job.max_attempts})`);
     return {
       jobId: job.id, token: job.lease_token!, episodeId: ep.id, channelId: ep.channel_id, title: ep.metadata?.title ?? story.title, seed: ep.seed, story, cast, ttsProvider: s.tts_provider, subtitles: s.subtitles,
       levels: { voice: s.voice_volume, music: s.music_volume, sfx: s.sfx_volume }, saved: Object.fromEntries(takes.flatMap((t) => (urls[t.path] ? [[t.beat_id, urls[t.path]!]] : []))),
     };
-  } catch (e) { await failJob(job, "render", (e as Error).message); throw new HttpError(409, (e as Error).message); }
+  } catch (e) { await failJob(job, stage, (e as Error).message, permanent); throw new HttpError(409, (e as Error).message); }
 }
 
 /** Loads a job only for the renderer that currently holds its lease. */
@@ -50,7 +54,7 @@ export async function renderUploadUrls(actor: Actor, jobId: string, token: strin
 }
 
 /** Trusts nothing from the browser: the stored file is demuxed again here before the episode may advance. */
-export async function completeRender(actor: Actor, jobId: string, token: string): Promise<{ status: string; publishingJobId: string | null }> {
+export async function completeRender(actor: Actor, jobId: string, token: string, voiceNote?: string): Promise<{ status: string; publishingJobId: string | null }> {
   const db = adminDb(), job = await held(actor, jobId, token), p = paths(job);
   ok(await db.from("generation_jobs").update({ stage: "validation", progress: 0.5, note: "Checking the stored file", lease_until: new Date(Date.now() + 180_000).toISOString() }).eq("id", job.id));
   const url = await signedUrl(p.video, 600), size = await remoteSize(url);
@@ -65,6 +69,7 @@ export async function completeRender(actor: Actor, jobId: string, token: string)
   // An upload that failed earlier was for the previous file. Its session must not be resumed with new bytes.
   for (const j of must(await db.from("publishing_jobs").select("id").eq("episode_id", job.episode_id).eq("status", "failed"))) { await dropSecret(job.user_id, "upload_session", j.id); ok(await db.from("publishing_jobs").update({ bytes_total: null, bytes_sent: 0 }).eq("id", j.id)); }
   if (old.length) { await removeFiles(old).catch(() => {}); ok(await db.from("generated_assets").update({ deleted_at: new Date().toISOString() }).in("path", old)); }
+  if (voiceNote) await log(job.user_id, job.episode_id, "audio", "info", voiceNote);
   await log(job.user_id, job.episode_id, "validation", "info", `Verified MP4: H.264 ${report.width}x${report.height}, AAC, ${report.durationSec.toFixed(1)}s, ${(size / 1048576).toFixed(1)} MB`);
 
   const ep = await getEpisode(job.user_id, job.episode_id), s = await channelOf(ep);
