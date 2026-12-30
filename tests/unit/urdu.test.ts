@@ -5,9 +5,9 @@ import { mockStory } from "@/core/mock-stories";
 import { buildStoryPrompt } from "@/core/prompt";
 import { checkStory, parseStory } from "@/core/story";
 import { buildTimeline, timeWords } from "@/core/timeline";
-import { KOKORO_URDU, providerForSettings, speechStyle, URDU_NEEDS_GEMINI_KEY, voiceOptionsFor, voiceProblem } from "@/core/tts-languages";
+import { classifyGeminiFailure, geminiFailureMessage, KOKORO_URDU, providerForSettings, speechStyle, takeProvider, takeSpokenAs, TTS_FAILURE_STATUS, URDU_NEEDS_GEMINI_KEY, voiceOptionsFor, voiceProblem } from "@/core/tts-languages";
 import { TtsError } from "@/engine/audio/tts/types";
-import { spokenLanguageNote, withHindiFallback } from "@/engine/audio/tts/urdu";
+import { afterUrduFailure, spokenLanguageNote, withHindiFallback } from "@/engine/audio/tts/urdu";
 import { balanceLines, isRtl, placeWords, wrapWords } from "@/engine/text-layout";
 import { request } from "./helpers";
 
@@ -56,34 +56,64 @@ describe("Urdu voices", () => {
 });
 
 describe("Hindi fallback", () => {
-  const ok = (l: string) => Promise.resolve(`audio:${l}`);
+  const ok = (l: string) => Promise.resolve(`audio:${l}`), fail = (reason?: string, status = 502) => new TtsError(`failed: ${reason}`, status, reason);
   it("speaks Urdu when Gemini can", async () => {
     const say = vi.fn(ok); expect(await withHindiFallback("ur", say)).toEqual({ result: "audio:ur", language: "ur" }); expect(say.mock.calls).toEqual([["ur"]]);
   });
-  it("retries a failed or refused Urdu line as Hindi from the same request", async () => {
-    for (const err of [new TtsError("Gemini TTS returned no audio", 502), new TtsError("Unsupported language", 400), new Error("network down")]) {
+  it("reads a refused or silent Urdu line as Hindi from the same request", async () => {
+    for (const err of [fail("refused", 422), fail("no_audio")]) {
       const say = vi.fn((l: string) => (l === "ur" ? Promise.reject(err) : ok(l)));
       expect(await withHindiFallback("ur", say)).toEqual({ result: "audio:hi", language: "hi" }); expect(say.mock.calls).toEqual([["ur"], ["hi"]]);
     }
   });
-  it("does not retry when the problem is the key, the quota or access", async () => {
-    for (const status of [409, 429, 404]) {
-      const say = vi.fn(() => Promise.reject(new TtsError("nope", status)));
-      await expect(withHindiFallback("ur", say)).rejects.toThrow("nope"); expect(say).toHaveBeenCalledTimes(1);
+  it("retries Urdu once when Gemini is unavailable or unreachable, then Hindi", async () => {
+    for (const err of [fail("unavailable", 503), new Error("Failed to fetch")]) {
+      let n = 0; const flaky = vi.fn((l: string) => (l === "ur" && n++ === 0 ? Promise.reject(err) : ok(l)));
+      expect(await withHindiFallback("ur", flaky)).toEqual({ result: "audio:ur", language: "ur" }); expect(flaky.mock.calls).toEqual([["ur"], ["ur"]]);
+      const down = vi.fn((l: string) => (l === "ur" ? Promise.reject(err) : ok(l)));
+      expect(await withHindiFallback("ur", down)).toEqual({ result: "audio:hi", language: "hi" }); expect(down.mock.calls).toEqual([["ur"], ["ur"], ["hi"]]);
     }
   });
+  it("never tries Hindi for a bad key, quota, missing model, missing key or our own refusals", async () => {
+    for (const err of [fail("auth", 403), fail("quota", 429), fail("config"), fail("no_key", 409), fail(undefined, 404), fail(undefined, 429), new DOMException("Cancelled", "AbortError")]) {
+      const say = vi.fn(() => Promise.reject(err));
+      await expect(withHindiFallback("ur", say)).rejects.toBe(err); expect(say).toHaveBeenCalledTimes(1);
+    }
+  });
+  it("classifies each next step", () => {
+    expect(["refused", "no_audio", "unavailable", "auth", "quota", "config", "no_key"].map((r) => afterUrduFailure(fail(r)))).toEqual(["hindi", "hindi", "retry", "stop", "stop", "stop", "stop"]);
+  });
+  it("skips Urdu for a line already known to need Hindi", async () => {
+    const say = vi.fn(ok); expect(await withHindiFallback("ur", say, { hindiFirst: true })).toEqual({ result: "audio:hi", language: "hi" }); expect(say.mock.calls).toEqual([["hi"]]);
+  });
   it("fails clearly when Hindi fails too, and never falls back to English", async () => {
-    const say = vi.fn((l: string) => Promise.reject(new TtsError(`no ${l}`, 502)));
-    await expect(withHindiFallback("ur", say)).rejects.toThrow("Gemini could not voice this line in Urdu (no ur) or in Hindi (no hi)"); expect(say.mock.calls.flat()).toEqual(["ur", "hi"]);
+    const say = vi.fn((l: string) => Promise.reject(new TtsError(`no ${l}`, 422, "refused")));
+    await expect(withHindiFallback("ur", say)).rejects.toThrow("This line could not be voiced in Urdu (no ur) or in Hindi (no hi)"); expect(say.mock.calls.flat()).toEqual(["ur", "hi"]);
   });
   it("speaks other languages once, as asked", async () => {
-    const say = vi.fn((l: string) => (l === "en" ? Promise.reject(new TtsError("down", 502)) : ok(l)));
-    await expect(withHindiFallback("en", say)).rejects.toThrow("down"); expect(say).toHaveBeenCalledTimes(1);
+    const say = vi.fn((l: string) => (l === "en" ? Promise.reject(fail("refused", 422)) : ok(l)));
+    await expect(withHindiFallback("en", say)).rejects.toThrow("refused"); expect(say).toHaveBeenCalledTimes(1);
   });
   it("records which language the lines were spoken in", () => {
-    expect(spokenLanguageNote("ur", ["ur", "hi", "ur"])).toBe("Voices: 2 generated lines spoken in Urdu, 1 in Hindi because Gemini could not speak Urdu for them");
+    expect(spokenLanguageNote("ur", ["ur", "hi", "ur"])).toBe("Voices: 2 generated lines spoken in Urdu, 1 in Hindi because they could not be voiced in Urdu");
     expect(spokenLanguageNote("ur", ["ur", "ur"])).toBe("Voices: all 2 generated lines spoken in Urdu");
     expect(spokenLanguageNote("en", ["en"])).toBeNull(); expect(spokenLanguageNote("ur", [])).toBeNull();
+  });
+});
+
+describe("Gemini failure reasons", () => {
+  it("tells a bad key, quota and missing model apart from a refusal and an outage", () => {
+    expect(classifyGeminiFailure(400, "API key not valid. Please pass a valid API key.")).toBe("auth");
+    expect(classifyGeminiFailure(403, "The caller does not have permission")).toBe("auth"); expect(classifyGeminiFailure(401, "x")).toBe("auth");
+    expect(classifyGeminiFailure(429, "x")).toBe("quota"); expect(classifyGeminiFailure(400, "Resource has been exhausted (e.g. check quota).")).toBe("quota");
+    expect(classifyGeminiFailure(404, "models/x is not found")).toBe("config");
+    expect(classifyGeminiFailure(400, "Unsupported language")).toBe("refused");
+    for (const st of [0, 408, 500, 503]) expect(classifyGeminiFailure(st, "x")).toBe("unavailable");
+    expect(TTS_FAILURE_STATUS.auth).toBe(403); expect(geminiFailureMessage("auth", "API key not valid")).toMatch(/AI Providers/);
+  });
+  it("saves the language of a Hindi take with its provider", () => {
+    expect(takeProvider("gemini", "hi")).toBe("gemini:hi"); expect(takeProvider("gemini", null)).toBe("gemini");
+    expect(takeSpokenAs("gemini:hi")).toBe("hi"); expect(takeSpokenAs("gemini")).toBeNull(); expect(takeSpokenAs(null)).toBeNull();
   });
 });
 
@@ -91,9 +121,15 @@ describe("right-to-left captions", () => {
   const measure = (s: string) => [...s].length * 10;
   it("detects Urdu text", () => { expect(isRtl("کیا حال ہے؟")).toBe(true); expect(isRtl("Hello")).toBe(false); expect(isRtl("नमस्ते")).toBe(false); });
   it("places the first Urdu word at the right edge and continues leftwards, centred", () => {
-    const xs = placeWords([40, 20, 30], 10, true); // total 110, so the line spans -55..55
+    const xs = placeWords(["ایک", "دو", "تین"], [40, 20, 30], 10, true); // total 110, so the line spans -55..55
     expect(xs).toEqual([15, -15, -55]); expect(xs[0]! + 40).toBe(55);
-    expect(placeWords([40, 20, 30], 10, false)).toEqual([-55, -5, 25]);
+    expect(placeWords(["a", "b", "c"], [40, 20, 30], 10, false)).toEqual([-55, -5, 25]);
+  });
+  it("keeps English words and numbers inside an Urdu line in their own left-to-right order", () => {
+    // "میرا iPhone 15 Pro ہے": میرا at the right edge, then the run "iPhone 15 Pro" reading left to right, then ہے at the left.
+    const words = ["میرا", "iPhone", "15", "Pro", "ہے"], xs = placeWords(words, [40, 60, 20, 30, 20], 10, true); // total 210: -105..105
+    expect(xs).toEqual([65, -75, -5, 25, -105]);
+    expect(xs[1]! < xs[2]! && xs[2]! < xs[3]!).toBe(true);
   });
   it("breaks a long Urdu caption into two balanced lines in reading order", () => {
     const words = "یہ بہت لمبا جملہ ہے جو دو لائنوں میں ٹوٹے گا".split(" "), width = (ws: string[]) => ws.reduce((a, w) => a + measure(w), 0) + 10 * (ws.length - 1);
