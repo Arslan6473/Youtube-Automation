@@ -24,19 +24,19 @@ export function WorkerClient() {
         }
       } catch (e) { out.errors.push((e as Error).message); say(`Daily run failed: ${(e as Error).message}`); }
       if (!caps.path) return { ...out, ok: false, errors: [...out.errors, caps.detail] };
-      // Once Gemini's quota runs out, the rest of the run skips Gemini-voiced jobs (each goes back to the queue, behind the
-      // others, without a request) and keeps rendering the other channels. A job claimed a second time means only
-      // skipped jobs are left, so the run ends there.
-      const skipped = new Set<string>(); let quotaOut = false;
+      // Once a channel's Gemini quota runs out, the rest of the run skips that channel's Gemini-voiced jobs (each goes back
+      // to the queue, behind the others, without a request) and keeps rendering the rest. Channels can have their own
+      // keys, so the quota is tracked per channel. A job claimed a second time means only skipped jobs are left.
+      const skipped = new Set<string>(), quotaOut = new Set<string>(); let current = "";
       for (let done = 0, tries = 0; done < maxJobs && tries < maxJobs + 50; tries++) {
         let last = "";
         try {
-          const r = await runRenderJob({ requeue: (job) => (skipped.has(job.jobId) || (quotaOut && needsGemini(job)) ? QUOTA_USED_UP : null), onProgress: (p) => { const s = `${p.title}: ${p.stage} ${Math.floor(p.fraction * 10) * 10}%`; if (s !== last) say((last = s)); } }); if (!r) break;
+          const r = await runRenderJob({ requeue: (job) => { current = job.channelId; return skipped.has(job.jobId) || (quotaOut.has(job.channelId) && needsGemini(job)) ? QUOTA_USED_UP : null; }, onProgress: (p) => { const s = `${p.title}: ${p.stage} ${Math.floor(p.fraction * 10) * 10}%`; if (s !== last) say((last = s)); } }); if (!r) break;
           if (r.requeued) { if (skipped.has(r.jobId)) break; skipped.add(r.jobId); out.waiting.push(`Episode ${r.episodeId}: ${QUOTA_USED_UP}`); say(`Put episode ${r.episodeId} back for the next run: the voice quota is used up`); continue; }
           done++; out.rendered++; say(`Rendered episode ${r.episodeId}`);
           if (r.publishingJobId) { const p = await runPublish(r.publishingJobId); if (p.status === "published") { out.published++; say(`Published ${p.url}`); } else out.errors.push(p.error ?? "The upload did not finish"); }
         } catch (e) {
-          if ((e as Error).name === "QuotaError") { quotaOut = true; const id = (e as { jobId?: string }).jobId; if (id) skipped.add(id); out.waiting.push((e as Error).message); say(`Waiting: ${(e as Error).message} Rendering the other channels.`); continue; } // the episode stays queued
+          if ((e as Error).name === "QuotaError") { if (current) quotaOut.add(current); const id = (e as { jobId?: string }).jobId; if (id) skipped.add(id); out.waiting.push((e as Error).message); say(`Waiting: ${(e as Error).message} Rendering the other channels.`); continue; } // the episode stays queued
           done++; out.errors.push((e as Error).message); say(`Failed: ${(e as Error).message}`);
         }
       }
