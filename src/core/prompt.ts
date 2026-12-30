@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CastMember } from "./characters";
-import { storySchema, type StoryIssue } from "./story";
+import { comedyStorySchema, type StoryIssue } from "./story";
 import { CATEGORY_LABELS, type Category, type Language } from "./vocab";
 
 export type StoryRequest = {
@@ -40,7 +40,7 @@ export function pickSpark(seed: number) {
 }
 
 export function storyJsonSchema(): Record<string, unknown> {
-  const schema = z.toJSONSchema(storySchema, { io: "input", target: "draft-7" }) as Record<string, unknown>;
+  const schema = z.toJSONSchema(comedyStorySchema, { io: "input", target: "draft-7" }) as Record<string, unknown>;
   delete schema.$schema;
   return schema;
 }

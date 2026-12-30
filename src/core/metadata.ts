@@ -1,4 +1,5 @@
 import type { Story } from "./story";
+import { isTechTopic } from "./vocab";
 
 export type VideoMetadata = { title: string; description: string; tags: string[]; hashtags: string[] };
 
@@ -36,7 +37,8 @@ export function normalizeMetadata(m: VideoMetadata): VideoMetadata {
 export function metadataFromStory(story: Story): VideoMetadata {
   const hashtags = [...story.metadata.hashtags];
   if (!hashtags.some((h) => /shorts/i.test(h))) hashtags.unshift("#Shorts");
-  return normalizeMetadata({ title: story.title, description: story.metadata.description, tags: [...story.metadata.tags, ...(story.language === "ur" ? ["urdu cartoon", "urdu comedy"] : []), "cartoon", "animation", "comedy"], hashtags });
+  const urdu = story.language === "ur", extra = isTechTopic(story.category) ? [...(urdu ? ["urdu tech"] : []), "tech explained", "technology"] : [...(urdu ? ["urdu cartoon", "urdu comedy"] : []), "cartoon", "animation", "comedy"];
+  return normalizeMetadata({ title: story.title, description: story.metadata.description, tags: [...story.metadata.tags, ...extra], hashtags });
 }
 
 export function fullDescription(m: VideoMetadata): string {

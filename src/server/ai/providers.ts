@@ -1,8 +1,9 @@
-import { mockStory } from "@/core/mock-stories";
+import type { ExplainerRequest } from "@/core/explainer";
+import { mockExplainer, mockStory } from "@/core/mock-stories";
 import type { StoryRequest } from "@/core/prompt";
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
-export interface AiProvider { label: string; /** `request` is only read by the mock writer. */ complete(messages: ChatMessage[], request: StoryRequest | null, signal?: AbortSignal): Promise<string> }
+export interface AiProvider { label: string; /** `request` is only read by the mock writer. */ complete(messages: ChatMessage[], request: StoryRequest | ExplainerRequest | null, signal?: AbortSignal): Promise<string> }
 
 export class AiError extends Error {
   constructor(message: string, public status: number, public retryAfterSec: number | null = null) { super(message); this.name = "AiError"; }
@@ -45,7 +46,7 @@ export function chatProvider(c: Config, fetcher: typeof fetch = fetch): AiProvid
 }
 
 /** Development only. The registry refuses to build this in production. */
-export const mockProvider: AiProvider = { label: "Mock writer (development)", async complete(_m, request) { return request ? JSON.stringify(mockStory(request)) : '{"ok":true}'; } };
+export const mockProvider: AiProvider = { label: "Mock writer (development)", async complete(_m, request) { return !request ? '{"ok":true}' : JSON.stringify("topic" in request ? mockExplainer(request) : mockStory(request)); } };
 
 /** Custom endpoints are user input that the server will call, so private addresses are refused in production. */
 export function checkBaseUrl(value: string, production: boolean): string | null {

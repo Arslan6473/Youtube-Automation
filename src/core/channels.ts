@@ -2,7 +2,7 @@ export const CHANNEL_KINDS = ["comedy", "tech", "city", "trending"] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 export const CHANNEL_KIND_LABELS: Record<ChannelKind, string> = { comedy: "Comedy cartoons", tech: "Tech explained", city: "City explorer", trending: "Trending topics" };
 /** Kinds whose daily story writer exists. The others can be set up but do not produce episodes yet. */
-export const BUILT_KINDS: readonly ChannelKind[] = ["comedy"];
+export const BUILT_KINDS: readonly ChannelKind[] = ["comedy", "tech"];
 export const MAX_CHANNELS = 6;
 /** Shown for a channel whose kind has no story writer yet. */
 export const NOT_BUILT_NOTICE = "Daily videos start when this format is ready";

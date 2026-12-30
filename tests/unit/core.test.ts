@@ -39,7 +39,7 @@ describe("channels", () => {
     expect(orderForChannel(rows, "ch1", { keepDisabled: true }).map((r) => r.id)).toEqual(["own-2", "own-1b", "own-1", "shared-1", "shared-2", "own-off", "shared-off"]);
     expect(orderForChannel([], "ch1")).toEqual([]);
   });
-  it("only comedy makes daily videos so far", () => { expect(BUILT_KINDS).toEqual(["comedy"]); expect(isBuilt("comedy")).toBe(true); for (const k of ["tech", "city", "trending", "nope"]) expect(isBuilt(k)).toBe(false); });
+  it("only comedy and tech make daily videos so far", () => { expect(BUILT_KINDS).toEqual(["comedy", "tech"]); expect(isBuilt("comedy")).toBe(true); expect(isBuilt("tech")).toBe(true); for (const k of ["city", "trending", "nope"]) expect(isBuilt(k)).toBe(false); });
   it("spots a database that has not had the per-channel AI keys upgrade", () => {
     expect(isMissingColumn({ code: "42703", message: "column ai_providers.channel_id does not exist" }, "channel_id")).toBe(true);
     expect(isMissingColumn({ code: "PGRST204", message: "Could not find the 'channel_id' column of 'ai_providers' in the schema cache" }, "channel_id")).toBe(true);

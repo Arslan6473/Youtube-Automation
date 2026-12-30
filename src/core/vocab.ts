@@ -10,6 +10,27 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   unexpected: "Unexpected situations", absurd: "Absurd comedy",
 };
 
+/** Topics of the tech explainer channel. A tech episode's `category` holds one of these. */
+export const TECH_TOPICS = ["how_it_works", "gadgets", "internet", "ai", "phone_tips", "online_safety", "space_tech", "future_tech"] as const;
+export type TechTopic = (typeof TECH_TOPICS)[number];
+export const TECH_TOPIC_LABELS: Record<TechTopic, string> = {
+  how_it_works: "How things work", gadgets: "Gadgets explained", internet: "How the internet works", ai: "AI explained",
+  phone_tips: "Phone tips", online_safety: "Online safety", space_tech: "Space technology", future_tech: "Future technology",
+};
+export const isTechTopic = (v: unknown): v is TechTopic => (TECH_TOPICS as readonly unknown[]).includes(v);
+
+/** Motion-graphic layouts of an explainer scene. */
+export const GRAPHIC_LAYOUTS = ["hero", "steps", "compare", "cycle", "stat", "list"] as const;
+export type GraphicLayout = (typeof GRAPHIC_LAYOUTS)[number];
+/** Object-only icons (never people) the explainer may show. */
+export const GRAPHIC_ICONS = [
+  "smartphone", "laptop", "cpu", "wifi", "cloud", "battery", "lock", "key", "camera", "globe", "signal", "settings", "lightbulb", "zap", "satellite", "server",
+  "database", "mouse", "keyboard", "headphones", "watch", "rocket", "shield", "eye", "bug", "code", "chart", "clock", "bluetooth", "gamepad", "monitor", "router",
+] as const;
+export type GraphicIcon = (typeof GRAPHIC_ICONS)[number];
+export const ACCENTS = ["blue", "green", "orange", "pink", "purple", "teal"] as const;
+export type Accent = (typeof ACCENTS)[number];
+
 export const LANGUAGES = ["en", "hinglish", "hi", "ur"] as const;
 export type Language = (typeof LANGUAGES)[number];
 export const LANGUAGE_LABELS: Record<Language, string> = {

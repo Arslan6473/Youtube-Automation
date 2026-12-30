@@ -1,4 +1,5 @@
 import type { CastMember } from "./characters";
+import type { Explainer, ExplainerRequest } from "./explainer";
 import type { StoryRequest } from "./prompt";
 import type { Beat, Scene, Story } from "./story";
 import type { Background, Position } from "./vocab";
@@ -138,4 +139,44 @@ export function mockStory(r: StoryRequest): Story {
   const pick = all.find((s) => !used.has(s.title)) ?? all[r.seed % all.length]!;
   const n = r.recent.length;
   return { ...pick, title: used.has(pick.title) ? `${pick.title} (take ${n + 1})` : pick.title, category: r.category, language: r.language, durationSec: r.durationSec, characters: [a.slug, b.slug] };
+}
+
+// ---------------------------------------------------------------- tech explainer
+
+type ExplainerScene = Explainer["scenes"][number];
+const lines = (...l: (string | [string, number])[]) => l.map((x) => (typeof x === "string" ? { text: x, pauseAfterMs: 250 } : { text: x[0], pauseAfterMs: x[1] }));
+const graphic = (layout: ExplainerScene["graphic"]["layout"], heading: string, icons: ExplainerScene["graphic"]["icons"], labels: string[], accent: ExplainerScene["graphic"]["accent"], stat: string | null = null) => ({ layout, heading, icons, labels, stat, accent });
+
+const wifi: Omit<Explainer, "topic"> = {
+  title: "How Wi-Fi Reaches Your Phone Without Wires",
+  summary: "A router turns data into radio waves that your phone's antenna catches and turns back into data.",
+  hook: "Your Wi-Fi is talking to your phone right now.", musicMood: "chill",
+  scenes: [
+    { graphic: graphic("hero", "Invisible Waves", ["wifi"], [], "blue"), lines: lines("Your Wi-Fi is talking to your phone right now.", "But there are no wires. So how does the message travel?") },
+    { graphic: graphic("steps", "Router to Phone", ["router", "signal", "smartphone"], ["Router", "Radio waves", "Phone"], "teal"), lines: lines("The router turns data into radio waves, like a tiny radio station.", "Your phone's antenna catches them and turns them back into data.") },
+    { graphic: graphic("stat", "Billions per Second", ["zap"], ["Waves every second"], "orange", "2.4 GHz"), lines: lines("Many routers send waves that wiggle 2.4 billion times a second.", "That is why people call it 2.4 gigahertz Wi-Fi.") },
+    { graphic: graphic("compare", "Walls Block Waves", ["wifi", "signal"], ["Open room", "Thick wall"], "purple"), lines: lines("Thick walls and metal soak up the waves, so the signal gets weaker.", "Keep your router high up and near the middle of the house.") },
+    { graphic: graphic("list", "Keep It Safe", ["lock", "key"], ["Strong password", "Never share it"], "green"), lines: lines("Always use a strong password so strangers stay out.", ["Wi-Fi is simply a radio that speaks in data.", 700]) },
+  ],
+  metadata: { description: "No wires, no magic: here is how Wi-Fi really reaches your phone.", tags: ["how wifi works", "wifi explained", "tech explained", "technology"], hashtags: ["#Shorts", "#Tech", "#WiFi"] },
+};
+
+const urduWifi: Omit<Explainer, "topic"> = {
+  title: "How Wi-Fi Reaches Your Phone Without Wires | Urdu Tech",
+  summary: "A router turns data into radio waves that a phone's antenna catches and turns back into data, explained in Urdu.",
+  hook: "وائی فائی ابھی آپ کے فون سے بات کر رہا ہے۔", musicMood: "chill",
+  scenes: [
+    { graphic: graphic("hero", "نظر نہ آنے والی لہریں", ["wifi"], [], "blue"), lines: lines("وائی فائی ابھی آپ کے فون سے بات کر رہا ہے۔", "لیکن کوئی تار نہیں ہے۔ تو پیغام جاتا کیسے ہے؟") },
+    { graphic: graphic("steps", "راؤٹر سے فون تک", ["router", "signal", "smartphone"], ["راؤٹر", "ریڈیو لہریں", "فون"], "teal"), lines: lines("راؤٹر ڈیٹا کو ریڈیو لہروں میں بدل دیتا ہے، بالکل ایک چھوٹے ریڈیو اسٹیشن کی طرح۔", "آپ کے فون کا اینٹینا انہیں پکڑتا ہے اور واپس ڈیٹا بنا دیتا ہے۔") },
+    { graphic: graphic("stat", "ایک سیکنڈ میں اربوں بار", ["zap"], ["ہر سیکنڈ کی لہریں"], "orange", "2.4 GHz"), lines: lines("بہت سے راؤٹرز کی لہریں ایک سیکنڈ میں دو ارب چالیس کروڑ بار ہلتی ہیں۔", "اسی لیے اسے دو اعشاریہ چار گیگا ہرٹز وائی فائی کہتے ہیں۔") },
+    { graphic: graphic("compare", "دیواریں لہریں روکتی ہیں", ["wifi", "signal"], ["کھلا کمرہ", "موٹی دیوار"], "purple"), lines: lines("موٹی دیواریں اور دھات لہروں کو جذب کر لیتی ہیں، اس لیے سگنل کمزور ہو جاتا ہے۔", "راؤٹر کو اونچی جگہ پر اور گھر کے بیچ میں رکھیں۔") },
+    { graphic: graphic("list", "محفوظ رکھیں", ["lock", "key"], ["مضبوط پاس ورڈ", "کسی کو نہ بتائیں"], "green"), lines: lines("ہمیشہ مضبوط پاس ورڈ لگائیں تاکہ اجنبی اندر نہ آ سکیں۔", ["وائی فائی بس ایک ریڈیو ہے جو ڈیٹا کی زبان بولتا ہے۔", 700]) },
+  ],
+  metadata: { description: "No wires, no magic: how Wi-Fi really reaches your phone, explained in Urdu.", tags: ["how wifi works", "urdu tech", "tech explained", "technology"], hashtags: ["#Shorts", "#UrduTech", "#WiFi"] },
+};
+
+/** What the mock writer returns for an explainer request: the raw explainer JSON a model would send. */
+export function mockExplainer(r: ExplainerRequest): Explainer {
+  const pick = r.language === "ur" ? urduWifi : wifi, used = r.recent.some((x) => x.title === pick.title);
+  return { ...structuredClone(pick), title: used ? `${pick.title} (take ${r.recent.length + 1})` : pick.title, topic: r.topic };
 }

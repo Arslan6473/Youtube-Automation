@@ -1,4 +1,4 @@
-import type { Story } from "./story";
+import type { Graphic, Story } from "./story";
 import { beatId, estimateSpeechSec } from "./story";
 import { VIDEO, type Action, type Background, type CameraMove, type Expression, type MusicMood, type Position, type Sfx, type Transition } from "./vocab";
 
@@ -8,7 +8,7 @@ export type ActorTrack = { character: string; segments: ActorSegment[] };
 export type Word = Keyed & { text: string };
 export type DialogueClip = Keyed & { id: string; character: string; text: string; audioStart: number; audioEnd: number; words: Word[] };
 export type CameraKey = Keyed & { move: CameraMove; focusX: number };
-export type TimelineScene = Keyed & { index: number; background: Background; transition: Transition; transitionDuration: number; actors: ActorTrack[]; camera: CameraKey };
+export type TimelineScene = Keyed & { index: number; background: Background; transition: Transition; transitionDuration: number; actors: ActorTrack[]; camera: CameraKey; /** Set for explainer scenes: the renderer draws this instead of a background and actors. */ graphic?: Graphic };
 export type SfxCue = { id: Sfx; at: number; volume: number };
 export type Timeline = { duration: number; fps: number; scenes: TimelineScene[]; dialogue: DialogueClip[]; sfx: SfxCue[]; music: MusicMood; fit: "ok" | "short" | "long" };
 
@@ -123,6 +123,7 @@ export function buildTimeline(story: Story, audioSec: Record<string, number> = {
       index: si, start, end: t, background: scene.background, transition: si === 0 ? "cut" : scene.transition, transitionDuration: si === 0 ? 0 : TRANSITION,
       actors: [...tracks].map(([character, segments]) => ({ character, segments })),
       camera: { start, end: t, move: scene.camera.move, focusX: Math.min(890, Math.max(190, focusX)) },
+      ...(scene.graphic ? { graphic: scene.graphic } : {}),
     });
   });
 

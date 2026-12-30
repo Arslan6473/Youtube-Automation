@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CastMember } from "./characters";
-import { ACTIONS, BACKGROUNDS, CAMERA_MOVES, CATEGORIES, EXPRESSIONS, LANGUAGES, MUSIC_MOODS, POSITIONS, SFX, TRANSITIONS, VIDEO } from "./vocab";
+import { ACCENTS, ACTIONS, BACKGROUNDS, CAMERA_MOVES, CATEGORIES, EXPRESSIONS, GRAPHIC_ICONS, GRAPHIC_LAYOUTS, LANGUAGES, MUSIC_MOODS, POSITIONS, SFX, TECH_TOPICS, TRANSITIONS, VIDEO } from "./vocab";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
@@ -16,6 +16,17 @@ export const beatSchema = z.object({
 });
 export type Beat = z.infer<typeof beatSchema>;
 
+/** The motion graphic of an explainer scene. Comedy scenes have none. Labels follow the episode language. */
+export const graphicSchema = z.object({
+  layout: z.enum(GRAPHIC_LAYOUTS),
+  heading: text(48),
+  icons: z.array(z.enum(GRAPHIC_ICONS)).min(1).max(4),
+  labels: z.array(text(40)).max(4),
+  stat: z.string().trim().max(12).nullable(),
+  accent: z.enum(ACCENTS),
+});
+export type Graphic = z.infer<typeof graphicSchema>;
+
 export const sceneSchema = z.object({
   background: z.enum(BACKGROUNDS),
   backgroundDescription: text(300),
@@ -29,20 +40,22 @@ export const sceneSchema = z.object({
     expression: z.enum(EXPRESSIONS),
   })).min(1).max(4),
   beats: z.array(beatSchema).min(1).max(14),
+  graphic: graphicSchema.optional(),
 });
 export type Scene = z.infer<typeof sceneSchema>;
 
 export const storySchema = z.object({
   title: text(90),
   summary: text(500),
-  category: z.enum(CATEGORIES),
+  category: z.enum([...CATEGORIES, ...TECH_TOPICS]),
   language: z.enum(LANGUAGES),
   durationSec: z.number().min(VIDEO.minSec).max(VIDEO.maxSec),
   hook: text(200),
   punchline: text(240),
   musicMood: z.enum(MUSIC_MOODS),
   characters: z.array(text(24)).min(1).max(4),
-  scenes: z.array(sceneSchema).min(1).max(5),
+  // Comedy asks for 2 to 4 scenes; an explainer has up to 6.
+  scenes: z.array(sceneSchema).min(1).max(6),
   metadata: z.object({
     description: text(600),
     tags: z.array(text(30)).min(3).max(15),
@@ -50,6 +63,12 @@ export const storySchema = z.object({
   }),
 });
 export type Story = z.infer<typeof storySchema>;
+
+/** What the comedy writer may return: comedy categories, at most 5 scenes and no graphics (unknown keys are dropped). */
+export const comedyStorySchema = storySchema.extend({
+  category: z.enum(CATEGORIES),
+  scenes: z.array(sceneSchema.omit({ graphic: true })).min(1).max(5),
+});
 
 /** Rough speaking rate used before real audio exists. Devanagari words run slightly longer. */
 export function estimateSpeechSec(line: string, speed = 1): number {
@@ -136,7 +155,7 @@ export function parseStory(raw: unknown, cast: CastMember[]): Story {
       throw new StoryError([{ path: "$", message: `Invalid JSON: ${(e as Error).message}` }]);
     }
   }
-  const parsed = storySchema.safeParse(value);
+  const parsed = comedyStorySchema.safeParse(value);
   if (!parsed.success) throw new StoryError(parsed.error.issues.slice(0, 20).map((i) => ({ path: i.path.join("."), message: i.message })));
   const issues = checkStory(parsed.data, cast);
   if (issues.length) throw new StoryError(issues);

@@ -2,8 +2,10 @@ import "server-only";
 import { cookies } from "next/headers";
 import { pickChannel } from "@/core/channels";
 import { PRESET_CHARACTERS, type CastMember } from "@/core/characters";
+import { NARRATOR } from "@/core/explainer";
 import type { Stage } from "@/core/status";
 import type { Story } from "@/core/story";
+import { isTechTopic } from "@/core/vocab";
 import type { ChannelRow, CharacterRow, EpisodeRow } from "../db/types";
 import { HttpError } from "../http";
 import { adminDb, BUCKET, must, ok } from "../supabase";
@@ -49,9 +51,13 @@ export async function getStory(ep: EpisodeRow): Promise<Story | null> {
   const scenes = must(await adminDb().from("episode_scenes").select("idx, data").eq("episode_id", ep.id).order("idx"));
   return scenes.length ? { ...ep.story, scenes: scenes.map((s) => s.data) } : null;
 }
-/** The live cast, so edits to a character apply everywhere. Deleted characters fall back to the episode's snapshot. */
+/**
+ * The live cast, so edits to a character apply everywhere. Deleted characters fall back to the episode's snapshot.
+ * A tech explainer's narrator is never a saved character, so it always comes from the snapshot, even if a character shares its slug.
+ */
 export async function getCast(ep: EpisodeRow): Promise<CastMember[]> {
-  const live = must(await adminDb().from("characters").select("*").eq("user_id", ep.user_id)).map(toCast), known = new Set(live.map((c) => c.slug));
+  const tech = isTechTopic(ep.story?.category);
+  const live = must(await adminDb().from("characters").select("*").eq("user_id", ep.user_id)).map(toCast).filter((c) => !(tech && c.slug === NARRATOR)), known = new Set(live.map((c) => c.slug));
   return [...live, ...(ep.cast_snapshot ?? []).filter((c) => !known.has(c.slug))].filter((c) => ep.story?.characters.includes(c.slug));
 }
 

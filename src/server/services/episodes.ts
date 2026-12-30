@@ -2,20 +2,21 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { isBuilt, NOT_BUILT_NOTICE } from "@/core/channels";
 import type { CastMember } from "@/core/characters";
+import { narratorCast, pickTopic } from "@/core/explainer";
 import { metadataFromStory, normalizeMetadata, type VideoMetadata } from "@/core/metadata";
 import { beatId, checkStory, storySchema, type Story } from "@/core/story";
 import { canTransition, type EpisodeStatus } from "@/core/status";
 import { takeProvider, voiceProblem } from "@/core/tts-languages";
-import { CATEGORIES, type Category, type Language } from "@/core/vocab";
+import { CATEGORIES, isTechTopic, TECH_TOPICS, type Category, type Language, type TechTopic } from "@/core/vocab";
 import type { TtsProviderId } from "@/engine/audio/tts/types";
 import type { EpisodeRow } from "../db/types";
 import { writeStory } from "../ai/write-story";
 import { HttpError } from "../http";
 import { adminDb, isDuplicate, must, ok } from "../supabase";
 import { geminiKey, providersFor } from "./ai";
-import { channelOf, getCast, getEpisode, getStory, log, removeFiles, toCast } from "./common";
+import { channelOf, getCast, getChannel, getEpisode, getStory, log, removeFiles, toCast } from "./common";
 
-export type NewEpisode = { channelId: string; category: Category | "mix"; language: Language; durationSec: number; characters: string[]; premise?: string | null; slot?: { date: string; publishAt: Date } };
+export type NewEpisode = { channelId: string; category: Category | TechTopic | "mix"; language: Language; durationSec: number; characters: string[]; premise?: string | null; slot?: { date: string; publishAt: Date } };
 
 /** Compare-and-set on status: two requests racing on one episode cannot both win. */
 export async function transition(ep: EpisodeRow, to: EpisodeStatus, patch: Partial<EpisodeRow> = {}): Promise<EpisodeRow> {
@@ -27,14 +28,24 @@ export async function transition(ep: EpisodeRow, to: EpisodeStatus, patch: Parti
 
 /** Returns null when a scheduled slot is already taken. */
 export async function createEpisode(userId: string, n: NewEpisode): Promise<EpisodeRow | null> {
-  let category = n.category;
-  if (category === "mix") {
-    const used = must(await adminDb().from("episodes").select("category").eq("user_id", userId).eq("channel_id", n.channelId).order("created_at", { ascending: false }).limit(CATEGORIES.length - 2)).map((e) => e.category);
-    const fresh = CATEGORIES.filter((c) => !used.includes(c)); category = fresh[Math.floor(Math.random() * fresh.length)]!;
+  // A tech channel rotates tech topics and has no cast; a category from the other format counts as "mix".
+  const tech = (await getChannel(userId, n.channelId)).kind === "tech", pool: readonly string[] = tech ? TECH_TOPICS : CATEGORIES;
+  let category: string = n.category;
+  if (!pool.includes(category)) {
+    const used = await recentCategories(userId, n.channelId, tech ? 4 : CATEGORIES.length - 2);
+    const fresh = pool.filter((c) => !used.includes(c)), from = fresh.length ? fresh : pool;
+    category = from[Math.floor(Math.random() * from.length)]!;
   }
   try {
-    return must(await adminDb().from("episodes").insert({ user_id: userId, channel_id: n.channelId, category, language: n.language, duration_sec: n.durationSec, premise: n.premise || null, requested_characters: n.characters, ...(n.slot ? { origin: "scheduled" as const, slot_date: n.slot.date, publish_at: n.slot.publishAt.toISOString() } : {}) }).select("*").single());
+    return must(await adminDb().from("episodes").insert({ user_id: userId, channel_id: n.channelId, category, language: n.language, duration_sec: n.durationSec, premise: n.premise || null, requested_characters: tech ? [] : n.characters, ...(n.slot ? { origin: "scheduled" as const, slot_date: n.slot.date, publish_at: n.slot.publishAt.toISOString() } : {}) }).select("*").single());
   } catch (e) { if (n.slot && isDuplicate(e)) return null; throw e; }
+}
+
+/** Categories (or tech topics) of a channel's latest episodes, newest first. */
+async function recentCategories(userId: string, channelId: string, limit: number, except?: string): Promise<string[]> {
+  let q = adminDb().from("episodes").select("category").eq("user_id", userId).eq("channel_id", channelId);
+  if (except) q = q.neq("id", except);
+  return must(await q.order("created_at", { ascending: false }).limit(limit)).map((e) => e.category);
 }
 
 export async function queueRender(ep: Pick<EpisodeRow, "id" | "user_id">) {
@@ -47,24 +58,34 @@ export async function generateStory(userId: string, episodeId: string, deadline?
   const db = adminDb(), current = await getEpisode(userId, episodeId);
   // Every caller (generate, retry, the daily run) stops here for a channel whose format is not built, before the episode changes.
   const channel = await channelOf(current);
-  if (!isBuilt(channel.kind)) throw new HttpError(409, `${NOT_BUILT_NOTICE}. This channel makes no comedy episodes.`);
+  if (!isBuilt(channel.kind)) throw new HttpError(409, `${NOT_BUILT_NOTICE}. This channel makes no episodes yet.`);
+  const tech = channel.kind === "tech";
   let ep = await transition(current, "generating"), jobId: string | null = null, stage: "story" | "scenes" = "story";
   try {
     // An Urdu episode that could never be voiced fails now, before it spends the writer's quota.
     const voice = await voiceCheck(userId, ep.channel_id, ep.language, channel.tts_provider); if (voice) throw new Error(voice);
     jobId = must(await db.from("generation_jobs").insert({ user_id: userId, episode_id: ep.id, kind: "story", status: "running", stage, runner: "server", attempts: 1, max_attempts: 1, lease_until: new Date(Date.now() + 310_000).toISOString() }).select("id").single()).id;
-    const all = must(await db.from("characters").select("*").eq("user_id", userId).eq("active", true).order("created_at")).map(toCast);
-    const picked = ep.requested_characters.length ? all.filter((c) => ep.requested_characters.includes(c.slug)) : all;
-    if (picked.length < 2) throw new Error("Choose at least two active characters");
     const recent = must(await db.from("episodes").select("title, summary").eq("user_id", userId).neq("id", ep.id).not("title", "is", null).order("created_at", { ascending: false }).limit(120)).map((e) => ({ title: e.title!, summary: e.summary ?? "" }));
     const { providers, skipped } = await providersFor(userId, ep.channel_id);
     for (const s of skipped) await log(userId, ep.id, "story", "warn", s);
-    const { story, provider } = await writeStory({
-      request: { category: ep.category as Category, language: ep.language, durationSec: ep.duration_sec, cast: picked, premise: ep.premise ?? undefined, recent, seed: ep.seed }, providers, deadline, log: (level, m) => log(userId, ep.id, "story", level, m),
-    });
+    const common = { language: ep.language, durationSec: ep.duration_sec, premise: ep.premise ?? undefined, recent, seed: ep.seed };
+    const opts = { providers, deadline, log: (level: "info" | "warn", m: string) => log(userId, ep.id, "story", level, m) };
+    let story: Story, provider: string, cast: CastMember[];
+    if (tech) {
+      // Characters are ignored. An old comedy category (or one a "mix" resolved to) becomes a tech topic the channel has not used lately.
+      const topic = isTechTopic(ep.category) ? ep.category : pickTopic(await recentCategories(userId, ep.channel_id, 4, ep.id), ep.seed);
+      cast = [narratorCast(ep.language)];
+      ({ story, provider } = await writeStory({ ...opts, format: "explainer", request: { ...common, topic } }));
+    } else {
+      const all = must(await db.from("characters").select("*").eq("user_id", userId).eq("active", true).order("created_at")).map(toCast);
+      cast = ep.requested_characters.length ? all.filter((c) => ep.requested_characters.includes(c.slug)) : all;
+      if (cast.length < 2) throw new Error("Choose at least two active characters");
+      ({ story, provider } = await writeStory({ ...opts, request: { ...common, category: ep.category as Category, cast } }));
+    }
     stage = "scenes";
-    await saveStory(ep, story, picked);
-    ep = await transition(ep, "ready_to_render", { ai_provider: provider, metadata: metadataFromStory(story) });
+    await saveStory(ep, story, cast);
+    // getCast finds the narrator through cast_snapshot, so a tech episode keeps no requested characters.
+    ep = await transition(ep, "ready_to_render", { ai_provider: provider, metadata: metadataFromStory(story), ...(tech ? { category: story.category, requested_characters: [] } : {}) });
     ok(await db.from("generation_jobs").update({ status: "succeeded", progress: 1, stage }).eq("id", jobId));
     await queueRender(ep);
     await log(userId, ep.id, "scenes", "info", `Wrote "${story.title}" with ${provider}: ${story.scenes.length} scenes, ${story.scenes.flatMap((s) => s.beats).filter((b) => b.text).length} lines`);

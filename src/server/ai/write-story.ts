@@ -1,16 +1,33 @@
+import { buildExplainerPrompt, buildExplainerRepairPrompt, parseExplainer, type ExplainerRequest } from "@/core/explainer";
 import { buildRepairPrompt, buildStoryPrompt, type StoryRequest } from "@/core/prompt";
 import { findRepeat, parseStory, StoryError, type Story } from "@/core/story";
 import { AiError, type AiProvider, type ChatMessage } from "./providers";
 
-export type WriteOptions = { request: StoryRequest; providers: AiProvider[]; log?: (level: "info" | "warn", message: string) => void | Promise<void>; deadline?: number; attemptsPerProvider?: number; sleep?: (ms: number) => Promise<void> };
+type Common = { providers: AiProvider[]; log?: (level: "info" | "warn", message: string) => void | Promise<void>; deadline?: number; attemptsPerProvider?: number; sleep?: (ms: number) => Promise<void> };
+/** `format` picks the prompt and parser: a comedy episode (the default) or a tech explainer. */
+export type WriteOptions = Common & ({ format?: "comedy"; request: StoryRequest } | { format: "explainer"; request: ExplainerRequest });
+
+/** What differs between formats; the retry, repair, repeat and fallback loop is shared. */
+function plan(o: WriteOptions) {
+  if (o.format === "explainer") {
+    const r = o.request;
+    return { ...buildExplainerPrompt(r), parse: (raw: string) => parseExplainer(raw, r), repair: buildExplainerRepairPrompt, names: [] as string[], again: "Explain a completely different idea from the topic." };
+  }
+  const r = o.request;
+  return {
+    ...buildStoryPrompt(r), repair: buildRepairPrompt, names: r.cast.map((c) => c.name), again: "Invent a completely different premise, setting and punchline.",
+    parse: (raw: string) => { const story = parseStory(raw, r.cast); story.category = r.category; story.language = r.language; story.durationSec = r.durationSec; return story; },
+  };
+}
 
 /**
  * Asks providers in priority order for a story. Invalid JSON goes back with the exact errors, ideas that resemble
  * earlier episodes are refused, and a provider that is down or out of quota hands over to the next one.
  */
-export async function writeStory({ request, providers, log, deadline = Date.now() + 240_000, attemptsPerProvider = 3, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }: WriteOptions): Promise<{ story: Story; provider: string }> {
+export async function writeStory(o: WriteOptions): Promise<{ story: Story; provider: string }> {
+  const { providers, log, deadline = Date.now() + 240_000, attemptsPerProvider = 3, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = o;
   if (!providers.length) throw new Error("No AI provider is set up. Add a free Gemini or Groq key on the AI Providers page.");
-  const { system, user } = buildStoryPrompt(request), failures: string[] = [], names = request.cast.map((c) => c.name);
+  const { system, user, parse, repair, names, again } = plan(o), failures: string[] = [];
   for (const p of providers) {
     const base: ChatMessage[] = [{ role: "system", content: system }, { role: "user", content: user }];
     let messages = base;
@@ -18,20 +35,19 @@ export async function writeStory({ request, providers, log, deadline = Date.now(
       const left = deadline - Date.now();
       if (left < 5_000) throw new Error(`Ran out of time writing the story. ${failures.at(-1) ?? ""}`.trim());
       try {
-        const raw = await p.complete(messages, request, AbortSignal.timeout(Math.min(110_000, left)));
+        const raw = await p.complete(messages, o.request, AbortSignal.timeout(Math.min(110_000, left)));
         try {
-          const story = parseStory(raw, request.cast);
-          story.category = request.category; story.language = request.language; story.durationSec = request.durationSec;
-          const repeat = findRepeat(story, request.recent, names);
+          const story = parse(raw);
+          const repeat = findRepeat(story, o.request.recent, names);
           if (!repeat) return { story, provider: p.label };
           await log?.("warn", `"${story.title}" is too close to "${repeat.title}". Asking for a new idea.`);
           failures.push(`${p.label}: repeated an earlier idea`);
-          messages = [...base, { role: "user", content: `Your idea "${story.title}" repeats "${repeat.title}". Invent a completely different premise, setting and punchline.` }];
+          messages = [...base, { role: "user", content: `Your idea "${story.title}" repeats "${repeat.title}". ${again}` }];
         } catch (e) {
           if (!(e instanceof StoryError)) throw e;
           await log?.("warn", `${p.label} draft ${i} rejected: ${e.issues.slice(0, 3).map((x) => x.message).join("; ")}`);
           failures.push(`${p.label}: ${e.issues[0]!.message}`);
-          messages = [...base, { role: "assistant", content: raw }, { role: "user", content: buildRepairPrompt(e.issues) }];
+          messages = [...base, { role: "assistant", content: raw }, { role: "user", content: repair(e.issues) }];
         }
       } catch (e) {
         if (!(e instanceof AiError)) throw e;
