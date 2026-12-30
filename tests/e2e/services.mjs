@@ -100,14 +100,19 @@ export async function startGoogle() {
     }
     if (u.pathname === "/v1beta/interactions") {
       // Gemini text to speech. `refuseUrdu` makes that many Urdu requests come back with text and no audio, as a refusal would.
-      const key = req.headers["x-goog-api-key"], b = JSON.parse(body), ask = b.input[0].content[0].text, lang = /ur-PK/.test(ask) ? "ur" : /hi-IN/.test(ask) ? "hi" : "other", text = ask.slice(ask.indexOf(": ") + 2);
+      // Several lines (one paragraph each, after ":\n\n") are read with 1.5 s of silence between them, as the app asks.
+      const key = req.headers["x-goog-api-key"], b = JSON.parse(body), ask = b.input[0].content[0].text, lang = /ur-PK/.test(ask) ? "ur" : /hi-IN/.test(ask) ? "hi" : "other";
+      const lines = ask.includes(":\n\n") ? ask.slice(ask.indexOf(":\n\n") + 3).split("\n\n") : [ask.slice(ask.indexOf(": ") + 2)];
       if (!["e2e-gemini-key", "e2e-channel-key"].includes(key)) return json(res, 400, { error: { message: "API key not valid" } });
-      const refused = lang === "ur" && s.refuseUrdu > 0; if (refused) s.refuseUrdu--; s.tts.push({ key, lang, text, ok: !refused });
+      const refused = lang === "ur" && s.refuseUrdu > 0; if (refused) s.refuseUrdu--; s.tts.push({ key, lang, lines, ok: !refused });
       if (refused) return json(res, 200, { outputs: [{ type: "text", text: "I can't produce speech in that language." }] });
       // A voiced buzz about as long as the words would take to say, so the episode lands inside 30 to 60 seconds.
-      const rate = 24000, sec = 0.3 + 0.4 * text.split(/\s+/).length, pcm = Buffer.alloc(Math.round(sec * rate) * 2);
-      for (let i = 0; i < pcm.length / 2; i++) { const t = i / rate; pcm.writeInt16LE(Math.round(9000 * Math.sin(Math.PI * Math.min(1, t / sec)) * (Math.sin(2 * Math.PI * 160 * t) + 0.5 * Math.sin(2 * Math.PI * 320 * t) * Math.sin(2 * Math.PI * 4 * t))), i * 2); }
-      return json(res, 200, { outputs: [{ type: "audio", mime_type: `audio/L16;codec=pcm;rate=${rate}`, data: pcm.toString("base64") }] });
+      const rate = 24000, chunks = lines.flatMap((text, i) => {
+        const sec = 0.3 + 0.4 * text.split(/\s+/).length, pcm = Buffer.alloc(Math.round(sec * rate) * 2);
+        for (let k = 0; k < pcm.length / 2; k++) { const t = k / rate; pcm.writeInt16LE(Math.round(9000 * Math.sin(Math.PI * Math.min(1, t / sec)) * (Math.sin(2 * Math.PI * 160 * t) + 0.5 * Math.sin(2 * Math.PI * 320 * t) * Math.sin(2 * Math.PI * 4 * t))), k * 2); }
+        return i < lines.length - 1 ? [pcm, Buffer.alloc(Math.round(1.5 * rate) * 2)] : [pcm];
+      });
+      return json(res, 200, { outputs: [{ type: "audio", mime_type: `audio/L16;codec=pcm;rate=${rate}`, data: Buffer.concat(chunks).toString("base64") }] });
     }
     const who = s.access.get((req.headers.authorization ?? "").replace(/^Bearer /, "")); if (!who) return json(res, 401, { error: { message: "Invalid Credentials", errors: [{ reason: "authError" }] } });
     if (u.pathname === "/youtube/v3/channels") return json(res, 200, { items: [{ id: who.channel, snippet: { title: CHANNELS[who.channel], thumbnails: {} }, contentDetails: { relatedPlaylists: { uploads: `UU${who.channel.slice(2)}` } } }] });

@@ -132,10 +132,17 @@ try {
     google.state.refuseUrdu = 1; const from = google.state.tts.length, r = await post(page, "/api/episodes/generate", urduEpisode); assert.equal(r.status, 200, JSON.stringify(r.body)); const id = r.body.id;
     assert.equal(google.state.storyLanguages.at(-1), "ur", "the writer was not asked for Urdu script"); assert.match(sql(`select title from episodes where id='${id}'`), /[\u0600-\u06FF]/);
     const w = await worker(); assert.equal(w.code, 0, w.out); assert.match(w.out, /Rendered 1, published 0/); assert.equal(status(id), "awaiting_approval");
-    const tts = google.state.tts.slice(from), refusedLine = tts.find((x) => !x.ok);
-    assert.ok(refusedLine && refusedLine.lang === "ur", JSON.stringify(tts.slice(0, 3))); assert.deepEqual(tts.filter((x) => x.lang === "hi").map((x) => x.text), [refusedLine.text], "the refused Urdu line was not retried as Hindi from the same text");
-    assert.ok(tts.filter((x) => x.lang === "ur" && x.ok).length >= 10); assert.deepEqual([...new Set(tts.map((x) => x.key))], ["e2e-channel-key"], "Urdu voices did not use the channel's own Gemini key");
-    assert.match(sql(`select string_agg(message, ' | ') from generation_logs where episode_id='${id}' and level='info'`), /spoken in Urdu, 1 in Hindi/);
+    // One request per speaker (the free tier allows only a few a day); the refused speaker's batch is asked again as Hindi.
+    const tts = google.state.tts.slice(from), refused = tts.find((x) => !x.ok), speakers = +sql(`select count(distinct b->>'character') from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`), lines = +sql(`select count(*) from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`);
+    console.log(`      Gemini voice requests for this episode: ${tts.length} (${speakers} speakers, ${lines} lines, 1 batch refused in Urdu)`);
+    assert.ok(refused && refused.lang === "ur" && refused.lines.length > 1, JSON.stringify(tts)); assert.deepEqual(tts.filter((x) => x.lang === "hi").map((x) => x.lines), [refused.lines], "the refused Urdu batch was not retried as Hindi from the same text");
+    assert.ok(tts.filter((x) => x.ok).length <= speakers, `${tts.length} voice requests for ${speakers} speakers`); assert.equal(tts.length, speakers + 1);
+    assert.deepEqual([...new Set(tts.map((x) => x.key))], ["e2e-channel-key"], "Urdu voices did not use the channel's own Gemini key");
+    assert.match(sql(`select string_agg(message, ' | ') from generation_logs where episode_id='${id}' and level='info'`), new RegExp(`spoken in Urdu, ${refused.lines.length} in Hindi`));
+    // Every voiced line is kept, so re-rendering spends no Gemini requests at all.
+    assert.equal(sql(`select count(*) from audio_assets where episode_id='${id}' and source='generated'`), String(lines)); assert.equal(sql(`select count(*) from audio_assets where episode_id='${id}' and provider='gemini:hi'`), String(refused.lines.length));
+    const before = google.state.tts.length; assert.equal((await post(page, `/api/episodes/${id}/action`, { action: "rerender" })).status, 200);
+    const again = await worker(); assert.equal(again.code, 0, again.out); assert.match(again.out, /Rendered 1, published 0/); assert.equal(status(id), "awaiting_approval"); assert.equal(google.state.tts.length, before, "a re-render asked Gemini again");
     await page.goto(`${APP}/episodes/${id}`); await page.waitForFunction(() => document.querySelector("video")?.readyState >= 1); await shot("episode-urdu");
     assert.equal((await post(page, `/api/episodes/${id}`, {}, "DELETE")).status, 200);
     assert.equal((await post(page, "/api/automation", { channelId: ch2, language: "en", tts_provider: "babble" }, "PATCH")).status, 200);
@@ -149,7 +156,7 @@ try {
     const errors = () => sql("select count(*) from generation_logs where level='error'"), before = errors(), r = await (await fetch(`${APP}/api/cron/daily`, { headers: { authorization: "Bearer cron-secret-cron-secret" } })).json();
     assert.equal(r.created, 0, JSON.stringify(r)); assert.ok(r.results.includes("Tech later: Daily videos start when this format is ready"), JSON.stringify(r.results)); assert.equal(errors(), before);
     assert.equal(sql(`select count(*) from episodes where channel_id='${ch3}'`), "0"); assert.equal(sql(`select last_run_result from channels where id='${ch3}'`), "Tech later: Daily videos start when this format is ready");
-    await page.goto(`${APP}/automation`); await page.getByLabel("Kind").selectOption("city"); await page.getByRole("button", { name: "Change kind" }).click(); await page.getByText("Kind changed").waitFor(); assert.equal(sql(`select kind from channels where id='${ch3}'`), "city");
+    await page.goto(`${APP}/automation`); await page.getByLabel("Kind").selectOption("city"); await page.getByRole("button", { name: "Change kind" }).click(); await poll(() => sql(`select kind from channels where id='${ch3}'`), "city", 20_000); // the "Kind changed" notice can vanish when the page refreshes
     assert.equal((await post(page, `/api/channels/${ch3}`, { kind: "radio" }, "PATCH")).status, 400); assert.equal((await post(page, `/api/channels/${ch3}`, { kind: "trending" }, "PATCH")).status, 200); assert.equal(sql(`select kind from channels where id='${ch3}'`), "trending");
     // An open episode would still be written, rendered and published as comedy, so the kind cannot change until it is finished or deleted.
     const open = await post(page, "/api/episodes/generate", { channelId: ch2, category: "friends", language: "en", durationSec: 40, characters: [], premise: null }); assert.equal(open.status, 200, JSON.stringify(open.body));

@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { estimateSpeechSec } from "@/core/story";
+import { durationOf } from "@/engine/audio/pcm";
+import { splitOnSilences } from "@/engine/audio/split";
+import { narrate, splitSentences } from "@/engine/audio/tts/narrate";
+import { speechWithGaps } from "./speech";
+
+const LINES = ["خبردار! کوئی میرے پودے کے پاس سانس نہ لے۔", "پورا ایک سال ہو گیا۔", "میرے ہاتھ میں جادو ہے۔ پودے میری عزت کرتے ہیں۔"];
+const pcm = (samples: Float32Array) => ({ samples, sampleRate: 24000 });
+
+describe("splitting a batch on silences", () => {
+  it("cuts a recording with long pauses into exactly one piece per line, in order", () => {
+    const parts = splitOnSilences(pcm(speechWithGaps(LINES)), LINES)!;
+    expect(parts).toHaveLength(3);
+    parts.forEach((p, i) => expect(Math.abs(durationOf(p) - estimateSpeechSec(LINES[i]!))).toBeLessThan(0.15));
+  });
+  it("gives up when there are fewer pauses than lines", () => {
+    expect(splitOnSilences(pcm(speechWithGaps(LINES.slice(0, 2))), LINES)).toBeNull();
+  });
+  it("gives up when a pause inside a line is nearly as long as the pauses between lines", () => {
+    // The third line is read with a 0.7 s pause in its middle; the pauses between lines are 0.8 s.
+    const recording = speechWithGaps([LINES[0]!, LINES[1]!, "میرے ہاتھ میں جادو ہے۔", "پودے میری عزت کرتے ہیں۔"], [0.8, 0.8, 0.7]);
+    expect(splitOnSilences(pcm(recording), LINES)).toBeNull();
+    expect(splitOnSilences(pcm(speechWithGaps([LINES[0]!, LINES[1]!, "میرے ہاتھ میں جادو ہے۔", "پودے میری عزت کرتے ہیں۔"], [1.5, 1.5, 0.3])), LINES)).toHaveLength(3); // a short pause inside a line is fine
+  });
+  it("gives up when a piece is far from its expected length", () => {
+    expect(splitOnSilences(pcm(speechWithGaps(["ایک", "دو"])), ["ایک", "یہ ایک بہت ہی لمبا جملہ ہے جس میں بہت سارے الفاظ ہیں اور اور بھی"])).toBeNull();
+  });
+  it("one line is just trimmed", () => { expect(splitOnSilences(pcm(speechWithGaps([LINES[0]!])), [LINES[0]!])).toHaveLength(1); });
+});
+
+describe("narrator mode", () => {
+  it("splits a script into sentences at Urdu, Hindi and Latin full stops", () => {
+    expect(splitSentences("یہ فون ہے۔ کیا یہ اچھا ہے؟\nہاں! It works. यह ठीक है।")).toEqual(["یہ فون ہے۔", "کیا یہ اچھا ہے؟", "ہاں!", "It works.", "यह ठीक है।"]);
+  });
+  it("voices the whole script in one request and returns one clip per sentence", async () => {
+    let calls = 0; const script = LINES.join(" ");
+    const out = await narrate(script, async (sentences) => { calls++; return pcm(speechWithGaps(sentences)); });
+    expect(calls).toBe(1); expect(out!.map((x) => x.sentence)).toEqual(splitSentences(script)); expect(out!.length).toBe(5);
+  });
+  it("returns null when the cut is uncertain", async () => {
+    expect(await narrate("ایک۔ دو۔ تین۔", async () => pcm(speechWithGaps(["ایک دو تین"])))).toBeNull();
+  });
+});
