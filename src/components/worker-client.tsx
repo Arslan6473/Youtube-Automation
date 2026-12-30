@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, setBearer } from "@/lib/api";
-import { runPublish, runRenderJob } from "@/lib/run-render";
-export type WorkerReport = { ok: boolean; rendered: number; published: number; errors: string[]; daily: unknown };
+import { needsGemini, runPublish, runRenderJob } from "@/lib/run-render";
+import { QUOTA_USED_UP } from "@/core/tts-languages";
+/** `waiting` lists renders put back for the next run because the voice quota ran out: not errors, so `ok` ignores them. */
+export type WorkerReport = { ok: boolean; rendered: number; published: number; errors: string[]; waiting: string[]; daily: unknown };
 type DailyReport = { created: number; uploadsFinished: number; results: string[]; more: boolean; since: string };
 declare global { interface Window { startWorker?: (secret: string, maxJobs: number) => Promise<WorkerReport> } }
 
@@ -10,7 +12,7 @@ export function WorkerClient() {
   const [line, setLine] = useState("Waiting for the render script");
   useEffect(() => {
     window.startWorker = async (secret, maxJobs) => {
-      setBearer(secret); const out: WorkerReport = { ok: true, rendered: 0, published: 0, errors: [], daily: null }, say = (s: string) => { setLine(s); console.log(`[worker] ${s}`); };
+      setBearer(secret); const out: WorkerReport = { ok: true, rendered: 0, published: 0, errors: [], waiting: [], daily: null }, say = (s: string) => { setLine(s); console.log(`[worker] ${s}`); };
       const caps = await (await import("@/engine/export/encode")).detectCapabilities(); say(caps.detail);
       // The check-in records encoder health and creates today's episode if the Vercel cron has not.
       // Each call writes at most one channel's story; keep calling while more channels wait (never more than 8 calls).
@@ -22,14 +24,20 @@ export function WorkerClient() {
         }
       } catch (e) { out.errors.push((e as Error).message); say(`Daily run failed: ${(e as Error).message}`); }
       if (!caps.path) return { ...out, ok: false, errors: [...out.errors, caps.detail] };
-      for (let i = 0; i < maxJobs; i++) {
+      // Once Gemini's quota runs out, the rest of the run skips Gemini-voiced jobs (each goes back to the queue, behind the
+      // others, without a request) and keeps rendering the other channels. A job claimed a second time means only
+      // skipped jobs are left, so the run ends there.
+      const skipped = new Set<string>(); let quotaOut = false;
+      for (let done = 0, tries = 0; done < maxJobs && tries < maxJobs + 50; tries++) {
         let last = "";
         try {
-          const r = await runRenderJob({ onProgress: (p) => { const s = `${p.title}: ${p.stage} ${Math.floor(p.fraction * 10) * 10}%`; if (s !== last) say((last = s)); } }); if (!r) break; out.rendered++; say(`Rendered episode ${r.episodeId}`);
+          const r = await runRenderJob({ requeue: (job) => (skipped.has(job.jobId) || (quotaOut && needsGemini(job)) ? QUOTA_USED_UP : null), onProgress: (p) => { const s = `${p.title}: ${p.stage} ${Math.floor(p.fraction * 10) * 10}%`; if (s !== last) say((last = s)); } }); if (!r) break;
+          if (r.requeued) { if (skipped.has(r.jobId)) break; skipped.add(r.jobId); out.waiting.push(`Episode ${r.episodeId}: ${QUOTA_USED_UP}`); say(`Put episode ${r.episodeId} back for the next run: the voice quota is used up`); continue; }
+          done++; out.rendered++; say(`Rendered episode ${r.episodeId}`);
           if (r.publishingJobId) { const p = await runPublish(r.publishingJobId); if (p.status === "published") { out.published++; say(`Published ${p.url}`); } else out.errors.push(p.error ?? "The upload did not finish"); }
         } catch (e) {
-          out.errors.push((e as Error).message); say(`Failed: ${(e as Error).message}`);
-          if ((e as Error).name === "QuotaError") { say("Stopping: the voice quota is used up until the next run"); break; } // the episode stays queued
+          if ((e as Error).name === "QuotaError") { quotaOut = true; const id = (e as { jobId?: string }).jobId; if (id) skipped.add(id); out.waiting.push((e as Error).message); say(`Waiting: ${(e as Error).message} Rendering the other channels.`); continue; } // the episode stays queued
+          done++; out.errors.push((e as Error).message); say(`Failed: ${(e as Error).message}`);
         }
       }
       out.ok = out.errors.length === 0; return out;

@@ -71,7 +71,7 @@ export async function startGoogle() {
   // Each OAuth client has its own secret. Codes and tokens are bound to the client that asked for them, and say which YouTube channel signed in.
   // `nextChannel` makes the next consent sign in as that channel, whatever the client's usual account is.
   const CLIENTS = { e2e: { secret: "e2e-google-secret", channel: "UC1" }, "client-2.apps.googleusercontent.com": { secret: "client-2-secret-value", channel: "UC2" } }, CHANNELS = { UC1: "Test Toons", UC2: "Tech Toons" };
-  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, storyKeys: [], storyLanguages: [], tts: [], refuseUrdu: 0, seed: 0, nextChannel: null, access: new Map(), refresh: new Map() };
+  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, storyKeys: [], storyLanguages: [], tts: [], refuseUrdu: 0, ttsQuota: 0, urdu: 0, seed: 0, nextChannel: null, access: new Map(), refresh: new Map() };
   const grant = (client, channel) => { const n = client === "e2e" && channel === "UC1" ? null : randomBytes(4).toString("hex"), g = { client, channel, at: n ? `at-${n}` : "at", rt: n ? `rt-${n}-secret` : "rt-super-secret" }; s.access.set(g.at, g); s.refresh.set(g.rt, g); return g; };
   grant("e2e", "UC1");
   const server = await listen(P.google, async (req, res) => {
@@ -94,7 +94,10 @@ export async function startGoogle() {
       // An Urdu request (its prompt asks for Urdu script) gets the Urdu story.
       const urdu = ask.includes('Language value: "ur"') && /Urdu script/.test(ask); s.storyLanguages.push(urdu ? "ur" : "en");
       const story = { ...(urdu ? MOCK_URDU_TEMPLATES[0] : MOCK_TEMPLATES[n])([cast[0], cast[1]], {}), category, language: urdu ? "ur" : "en", durationSec: 40, characters: [cast[0].slug, cast[1].slug] }; void mockStory;
-      // After every template has been used once, later English stories get a fresh title and summary, so the app's repeat check accepts them. The Urdu story is asked for once.
+      // After every template has been used once, later English stories get a fresh title and summary, so the app's repeat check accepts them.
+      // Later Urdu stories get a fresh Urdu title and summary, made of random Urdu letters.
+      const uw = () => Array.from({ length: 4 }, () => "ابپتٹجچدڈرسشفقکگلمنوہی"[randomBytes(1)[0] % 22]).join("");
+      if (urdu && s.urdu++ > 0) Object.assign(story, { title: `${uw()} ${uw()} ${uw()} | Urdu ${randomBytes(3).toString("hex")}`, summary: `${uw()} ${uw()} ${uw()} ${uw()} ${uw()}۔` });
       if (!urdu && s.seed > MOCK_TEMPLATES.length) { const w = () => randomBytes(4).toString("hex"); Object.assign(story, { title: `Fresh Idea ${w()}`, summary: `${w()} ${w()} ${w()} ${w()} ${w()}.` }); }
       return json(res, 200, { choices: [{ message: { content: "```json\n" + JSON.stringify(story) + "\n```" } }] });
     }
@@ -104,6 +107,8 @@ export async function startGoogle() {
       const key = req.headers["x-goog-api-key"], b = JSON.parse(body), ask = b.input[0].content[0].text, lang = /ur-PK/.test(ask) ? "ur" : /hi-IN/.test(ask) ? "hi" : "other";
       const lines = ask.includes(":\n\n") ? ask.slice(ask.indexOf(":\n\n") + 3).split("\n\n") : [ask.slice(ask.indexOf(": ") + 2)];
       if (!["e2e-gemini-key", "e2e-channel-key"].includes(key)) return json(res, 400, { error: { message: "API key not valid" } });
+      // `ttsQuota` makes that many requests come back as the free daily limit used up, resetting hours later.
+      if (s.ttsQuota > 0) { s.ttsQuota--; s.tts.push({ key, lang, lines, ok: false, quota: true }); return json(res, 429, { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "You exceeded your current quota", details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "40000s" }] } }); }
       const refused = lang === "ur" && s.refuseUrdu > 0; if (refused) s.refuseUrdu--; s.tts.push({ key, lang, lines, ok: !refused });
       if (refused) return json(res, 200, { outputs: [{ type: "text", text: "I can't produce speech in that language." }] });
       // A voiced buzz about as long as the words would take to say, so the episode lands inside 30 to 60 seconds.

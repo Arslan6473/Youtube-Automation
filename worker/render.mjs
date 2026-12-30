@@ -23,6 +23,6 @@ try {
   if (new URL(page.url()).origin !== origin) throw new Error("The app redirected to another site. Turn off Vercel deployment protection for production.");
   await page.waitForFunction(() => typeof window.startWorker === "function", null, { timeout: 60_000 });
   const report = await page.evaluate(([s, n]) => window.startWorker(s, n), [WORKER_SECRET, Number(MAX_JOBS)]);
-  console.log(`Rendered ${report.rendered}, published ${report.published}`); for (const e of report.errors) console.error(`Error: ${e}`); failed = !report.ok;
+  console.log(`Rendered ${report.rendered}, published ${report.published}`); for (const w of report.waiting ?? []) console.log(`Waiting for the next run: ${w}`); for (const e of report.errors) console.error(`Error: ${e}`); failed = !report.ok;
 } catch (e) { console.error(`Error: ${e.message}`); } finally { await browser.close(); }
 process.exit(failed ? 1 : 0);

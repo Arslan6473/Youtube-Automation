@@ -30,7 +30,7 @@ export async function claimRender(actor: Actor, episodeId?: string) {
     await log(ep.user_id, ep.id, "audio", "info", `Render started ${actor.kind === "worker" ? "on the cloud renderer" : "in the browser"} (attempt ${job.attempts} of ${job.max_attempts})`);
     return {
       jobId: job.id, token: job.lease_token!, episodeId: ep.id, channelId: ep.channel_id, title: ep.metadata?.title ?? story.title, seed: ep.seed, story, cast, ttsProvider: s.tts_provider, subtitles: s.subtitles,
-      levels: { voice: s.voice_volume, music: s.music_volume, sfx: s.sfx_volume }, saved: Object.fromEntries(takes.flatMap((t) => (urls[t.path] ? [[t.beat_id, urls[t.path]!]] : []))),
+      levels: { voice: s.voice_volume, music: s.music_volume, sfx: s.sfx_volume }, saved: Object.fromEntries(takes.flatMap((t) => (urls[t.path] ? [[t.beat_id, urls[t.path]!]] : []))), recorded: takes.filter((t) => t.source === "recorded").map((t) => t.beat_id),
     };
   } catch (e) { await failJob(job, stage, (e as Error).message, permanent); throw new HttpError(409, (e as Error).message); }
 }
@@ -80,15 +80,31 @@ export async function completeRender(actor: Actor, jobId: string, token: string,
   return { status: "awaiting_approval", publishingJobId: null };
 }
 
+/** Every quota wait is logged with this start, so the time an episode has been waiting can be read back from its log. */
+const QUOTA_WAIT = "Waiting for the voice quota: ";
+export const QUOTA_GAVE_UP = "Gemini's free voice limit kept running out; add a key with more quota or switch the voice";
+const QUOTA_DAYS = 3;
+
+/** When this episode's current run of quota waits began: the oldest of its latest log lines that are only quota waits and render starts. */
+async function waitingSince(episodeId: string): Promise<number | null> {
+  const rows = must(await adminDb().from("generation_logs").select("message, created_at").eq("episode_id", episodeId).order("created_at", { ascending: false }).limit(60));
+  let since: number | null = null;
+  for (const r of rows) { if (r.message.startsWith(QUOTA_WAIT)) since = Date.parse(r.created_at); else if (!r.message.startsWith("Render started")) break; }
+  return since;
+}
+
 /**
- * Ends a render attempt. `quota` (the voice service's free limit is used up) gives the attempt back and leaves the
- * episode queued for the next run: the lines voiced so far are saved takes, so that run only voices the rest.
+ * Ends a render attempt. `quota` (the voice service's free limit is used up) gives the attempt back and puts the job at
+ * the back of the queue, so other channels' renders go first; the lines voiced so far are saved takes, so the next try
+ * only voices the rest. After waiting more than three days it fails for good.
  */
 async function failJob(job: GenerationJobRow, stage: Stage, message: string, permanent = false, quota = false) {
-  const db = adminDb(), again = quota || (!permanent && job.attempts < job.max_attempts);
-  const rows = must(await db.from("generation_jobs").update({ status: again ? "queued" : "failed", error: message, lease_token: null, lease_until: null, note: null, ...(quota ? { attempts: Math.max(0, job.attempts - 1) } : {}) }).eq("id", job.id).eq("lease_token", job.lease_token!).select("id")); if (!rows[0]) return;
+  const db = adminDb();
+  if (quota) { const since = await waitingSince(job.episode_id); if (since !== null && Date.now() - since > QUOTA_DAYS * 86_400_000) { quota = false; permanent = true; message = QUOTA_GAVE_UP; } }
+  const again = quota || (!permanent && job.attempts < job.max_attempts);
+  const rows = must(await db.from("generation_jobs").update({ status: again ? "queued" : "failed", error: message, lease_token: null, lease_until: null, note: null, ...(quota ? { attempts: Math.max(0, job.attempts - 1), created_at: new Date().toISOString() } : {}) }).eq("id", job.id).eq("lease_token", job.lease_token!).select("id")); if (!rows[0]) return;
   ok(await db.from("episodes").update({ status: again ? "ready_to_render" : "failed", failed_stage: stage, error: message }).eq("id", job.episode_id).eq("status", "rendering"));
-  await log(job.user_id, job.episode_id, stage, quota ? "warn" : "error", `${message}${again && !quota ? " (will retry)" : ""}`);
+  await log(job.user_id, job.episode_id, stage, quota ? "warn" : "error", quota ? `${QUOTA_WAIT}${message}` : `${message}${again ? " (will retry)" : ""}`);
 }
 export async function failRender(actor: Actor, jobId: string, token: string, stage: "audio" | "render" | "validation", message: string, permanent = false, quota = false) { await failJob(await held(actor, jobId, token), stage, message.slice(0, 600), permanent && !quota, quota); }
 

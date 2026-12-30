@@ -145,6 +145,20 @@ try {
     const again = await worker(); assert.equal(again.code, 0, again.out); assert.match(again.out, /Rendered 1, published 0/); assert.equal(status(id), "awaiting_approval"); assert.equal(google.state.tts.length, before, "a re-render asked Gemini again");
     await page.goto(`${APP}/episodes/${id}`); await page.waitForFunction(() => document.querySelector("video")?.readyState >= 1); await shot("episode-urdu");
     assert.equal((await post(page, `/api/episodes/${id}`, {}, "DELETE")).status, 200);
+    // Gemini's daily limit runs out: two Urdu episodes wait for the next run, behind the other channel's episode, which
+    // still renders in the same run. Only one Gemini request is spent; the second Urdu episode is put back without one.
+    assert.equal(sql(`select tts_provider from channels where id='${ch1}'`), "babble");
+    const make = async (body) => { const x = await post(page, "/api/episodes/generate", body); assert.equal(x.status, 200, JSON.stringify(x.body)); return x.body.id; };
+    google.state.ttsQuota = 1000; const ua = await make(urduEpisode), ub = await make(urduEpisode), en = await make({ channelId: ch1, category: "friends", language: "en", durationSec: 40, characters: [], premise: null }), q0 = google.state.tts.length;
+    const job = (e) => `(select created_at from generation_jobs where episode_id='${e}' and kind='render' order by created_at desc limit 1)`;
+    const q = await worker(); assert.equal(q.code, 0, q.out); assert.match(q.out, /Rendered 1, published 0/); assert.match(q.out, /Waiting for the next run/);
+    assert.equal(status(en), "awaiting_approval"); assert.equal(status(ua), "ready_to_render"); assert.equal(status(ub), "ready_to_render"); assert.equal(google.state.tts.length - q0, 1, "a skipped Urdu episode asked Gemini again");
+    assert.equal(sql(`select ${job(ua)} > ${job(en)} and ${job(ub)} > ${job(en)}`), "t", "a quota wait did not move the job to the back of the queue");
+    // After more than three days of waiting, the episode fails for good with the fix in its message.
+    sql(`update generation_logs set created_at = created_at - interval '4 days' where episode_id in ('${ua}','${ub}')`);
+    const gave = await worker(); assert.equal(gave.code, 0, gave.out); assert.match(gave.out, /Rendered 0, published 0/);
+    for (const e of [ua, ub]) { assert.equal(status(e), "failed"); assert.match(sql(`select error from episodes where id='${e}'`), /kept running out; add a key with more quota or switch the voice/); }
+    google.state.ttsQuota = 0; for (const e of [ua, ub, en]) assert.equal((await post(page, `/api/episodes/${e}`, {}, "DELETE")).status, 200);
     assert.equal((await post(page, "/api/automation", { channelId: ch2, language: "en", tts_provider: "babble" }, "PATCH")).status, 200);
   });
   await step("every kind can be chosen; a tech channel makes no daily video and logs no error", async () => {
