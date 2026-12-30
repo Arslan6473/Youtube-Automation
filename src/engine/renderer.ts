@@ -2,6 +2,7 @@ import type { CastMember } from "@/core/characters";
 import { dialogueAt, sceneAt, segmentAt, type ActorTrack, type DialogueClip, type Timeline, type TimelineScene } from "@/core/timeline";
 import { VIDEO } from "@/core/vocab";
 import { BG, backgroundBitmap } from "./backgrounds";
+import { drawGraphicScene } from "./graphics/explainer";
 import { mouthAt, type Envelope } from "./lipsync";
 import { blend, blinkAt, poseFor, seedOf, type Pose } from "./pose";
 import { buildCharacter } from "./rig";
@@ -20,7 +21,8 @@ const smooth = (x: number) => { const c = clamp(x, 0, 1); return c * c * (3 - 2 
 
 let fonts: Promise<void> | null = null, urduFont: Promise<void> | null = null;
 /** Text in this render that is drawn right to left, so its font must be loaded first. */
-export const needsRtlFont = (input: Pick<RenderInput, "title" | "timeline">) => isRtl(input.title) || input.timeline.dialogue.some((d) => isRtl(d.text));
+export const needsRtlFont = (input: Pick<RenderInput, "title" | "timeline">) =>
+  isRtl(input.title) || input.timeline.dialogue.some((d) => isRtl(d.text)) || input.timeline.scenes.some((s) => !!s.graphic && (isRtl(s.graphic.heading) || s.graphic.labels.some(isRtl)));
 /**
  * Loads the caption fonts. The Urdu font (Noto Nastaliq Urdu, SIL OFL 1.1, licence next to the file) is fetched only for
  * renders with right-to-left text, so English and Hindi never wait for it or fail because of it. An Urdu render whose
@@ -78,6 +80,8 @@ function camera(scene: TimelineScene, tl: Timeline, t: number): { zoom: number; 
 }
 
 function drawScene(ctx: Ctx, input: RenderInput, scene: TimelineScene, t: number): void {
+  // Explainer scenes are motion graphics: no background picture, no actors.
+  if (scene.graphic) { drawGraphicScene(ctx, scene.graphic, t - scene.start, scene.end - scene.start, t); return; }
   const cam = camera(scene, input.timeline, t), clip = dialogueAt(input.timeline, t);
   ctx.save();
   ctx.translate(540, 960); ctx.scale(cam.zoom, cam.zoom); ctx.translate(-cam.x, -cam.y);

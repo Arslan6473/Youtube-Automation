@@ -25,6 +25,24 @@ if ((!only || only === "urdu-captions") && CHROME) {
   } finally { await h.close(); }
 }
 
+// Tech motion graphics: contact sheets and full frames to look at, plus a fingerprint of comedy frames.
+if (only === "tech-frames" && CHROME) {
+  const h = await openHarness();
+  const save = (name, url) => { writeFileSync(`${out}/${name}`, Buffer.from(url.split(",")[1], "base64")); return `tests/output/${name}`; };
+  try {
+    for (const lang of ["en", "ur"]) {
+      const r = await h.page.evaluate((l) => window.api.tech(l), lang);
+      assert.equal(r.rtlFont, lang === "ur", "the Urdu font is loaded exactly when the graphics have Urdu text");
+      console.log(`tech ${lang}: ${save(`tech-${lang}-sheet.png`, r.sheet)} (${r.scenes.join(", ")})`);
+      r.full.forEach((u, i) => console.log("  ", save(`tech-${lang}-${i + 1}-${r.scenes[i]}.png`, u)));
+    }
+    const e = await h.page.evaluate(() => window.api.techEdge());
+    console.log(`tech edge cases: ${save("tech-edge-sheet.png", e.sheet)}`); [1, 2].forEach((i) => save(`tech-edge-${i + 1}.png`, e.full[i])); // the long Urdu steps and the Urdu cycle, full size
+    const c = await h.page.evaluate(() => window.api.comedyHash());
+    console.log(`comedy frames fingerprint: ${c.hash} (${save("tech-comedy-check.png", c.png)})`);
+  } finally { await h.close(); }
+}
+
 for (const c of CASES) {
   if (!c.browser) { console.log(`\n${c.name}: SKIPPED, browser not installed`); continue; }
   const h = await openHarness({ executablePath: c.browser });

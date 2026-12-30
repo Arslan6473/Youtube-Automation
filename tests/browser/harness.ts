@@ -1,10 +1,13 @@
 import { PRESET_CHARACTERS } from "@/core/characters";
-import { mockStory } from "@/core/mock-stories";
+import { explainerToStory, type ExplainerRequest } from "@/core/explainer";
+import { mockExplainer, mockStory } from "@/core/mock-stories";
+import type { Graphic } from "@/core/story";
 import { buildTimeline, timeWords } from "@/core/timeline";
 import { ACTIONS, BACKGROUNDS, EXPRESSIONS } from "@/core/vocab";
 import { paintBackground } from "@/engine/backgrounds";
 import { poseFor } from "@/engine/pose";
-import { CAPTION_SAFE_BOTTOM, drawCaption, layoutCaption, loadFonts, renderFrame } from "@/engine/renderer";
+import { drawGraphicScene } from "@/engine/graphics/explainer";
+import { CAPTION_SAFE_BOTTOM, drawCaption, layoutCaption, loadFonts, needsRtlFont, renderFrame } from "@/engine/renderer";
 import { buildCharacter } from "@/engine/rig";
 import { paint } from "@/engine/shapes";
 
@@ -46,6 +49,50 @@ export const api = {
     lx.fillStyle = "#cfe3f2"; drawCaption(lx, layout, 0); const on = lx.getImageData(0, 0, 1080, 1920).data; let bottom = 0;
     for (let i = 0; i < on.length; i += 4) if (on[i] !== 0xcf || on[i + 1] !== 0xe3 || on[i + 2] !== 0xf2) bottom = Math.max(bottom, Math.floor(i / 4 / 1080));
     return { text: clip.text, at: t, twoLines, captionBottom: bottom, safeBottom: CAPTION_SAFE_BOTTOM, fontReady: document.fonts.check('700 80px "Noto Nastaliq Urdu"', clip.text), captionPixels: changed, nastaliqWidth: width('700 80px "Noto Nastaliq Urdu"'), fallbackWidth: width("700 80px monospace"), png: shown.toDataURL("image/png") };
+  },
+  /**
+   * Tech (explainer) frames of the mock Wi-Fi episode: a contact sheet of every scene at four moments, and one full-size
+   * frame per scene after its elements have entered. `edge` adds made-up graphics that stress the layouts.
+   */
+  async tech(language: "en" | "ur") {
+    const r: ExplainerRequest = { topic: "internet", language, durationSec: 45, recent: [], seed: 0 };
+    const story = explainerToStory(mockExplainer(r), r), tl = buildTimeline(story), input = { timeline: tl, cast: [], title: story.title };
+    await loadFonts("", needsRtlFont(input));
+    const fr = [0.08, 0.25, 0.45, 0.85], [sheet, sx] = canvas(fr.length * 270, tl.scenes.length * 480), [f, fx] = canvas(1080, 1920), full: string[] = [];
+    tl.scenes.forEach((sc, i) => fr.forEach((k, j) => {
+      renderFrame(fx, input, sc.start + (sc.end - sc.start) * k); sx.drawImage(f, j * 270, i * 480, 268, 478);
+      if (j === 3) full.push(f.toDataURL("image/png"));
+    }));
+    return { sheet: sheet.toDataURL("image/png"), full, rtlFont: needsRtlFont(input), scenes: tl.scenes.map((s) => s.graphic?.layout) };
+  },
+  /** Graphics with too few labels, the most icons, long Urdu labels and a missing stat, drawn after they have entered. */
+  async techEdge() {
+    await loadFonts("", true);
+    const g = (layout: Graphic["layout"], heading: string, icons: Graphic["icons"], labels: string[], stat: string | null = null, accent: Graphic["accent"] = "pink"): Graphic => ({ layout, heading, icons, labels, stat, accent });
+    const cases = [
+      g("steps", "Four steps, one label", ["laptop", "cloud", "server", "smartphone"], ["Only one"]),
+      g("steps", "ڈیٹا کا سفر بہت لمبا ہوتا ہے کیونکہ یہ ہر جگہ جاتا ہے", ["laptop", "cloud", "server", "smartphone"], ["لیپ ٹاپ سے بھیجا گیا بہت لمبا پیغام", "کلاؤڈ", "سرور میں محفوظ کیا گیا ڈیٹا", "فون"], null, "blue"),
+      g("cycle", "بیٹری کا چکر", ["battery", "zap", "smartphone", "clock"], ["چارج", "بجلی", "استعمال", "وقت"], null, "green"),
+      g("compare", "Old vs New", ["monitor", "smartphone", "keyboard", "gamepad"], ["Desk", "Pocket", "Typing", "Playing games all day long"], null, "orange"),
+      g("hero", "One Big Idea", ["rocket", "satellite", "globe", "signal"], ["Launch", "Orbit", "Earth", "Signal"], null, "purple"),
+      g("stat", "آدھی دنیا آن لائن", ["globe"], ["لوگ انٹرنیٹ استعمال کرتے ہیں"], null, "teal"),
+      g("list", "Phone Safety Tips", ["lock", "shield", "eye", "bug"], ["Use a screen lock", "Update apps", "Check permissions", "Avoid strange links"], null, "blue"),
+      g("cycle", "Two-way", ["wifi", "router"], [], null, "orange"),
+    ];
+    const [sheet, sx] = canvas(4 * 270, 2 * 480), [f, fx] = canvas(1080, 1920), full: string[] = [];
+    cases.forEach((c, i) => {
+      fx.setTransform(1, 0, 0, 1, 0, 0); drawGraphicScene(fx, c, 6, 8, 6);
+      sx.drawImage(f, (i % 4) * 270, Math.floor(i / 4) * 480, 268, 478); full.push(f.toDataURL("image/png"));
+    });
+    return { sheet: sheet.toDataURL("image/png"), full };
+  },
+  /** A fingerprint of a few comedy frames, to prove the comedy path draws exactly what it did. */
+  async comedyHash() {
+    await loadFonts();
+    const story = mockStory({ category: "everyday", language: "en", durationSec: 40, cast: PRESET_CHARACTERS, recent: [], seed: 0 }), tl = buildTimeline(story), [f, fx] = canvas(1080, 1920);
+    let h = 2166136261;
+    for (const t of [0.5, 3, 9, tl.scenes[1]?.start ?? 12, 20]) { renderFrame(fx, { timeline: tl, cast: PRESET_CHARACTERS, title: story.title }, t); const d = fx.getImageData(0, 0, 1080, 1920).data; for (let i = 0; i < d.length; i += 7) h = Math.imul(h ^ d[i]!, 16777619) >>> 0; }
+    return { hash: h.toString(16), png: f.toDataURL("image/png") };
   },
 };
 Object.assign(window, { api });
