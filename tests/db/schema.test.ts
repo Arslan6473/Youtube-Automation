@@ -77,6 +77,18 @@ describe("channels", () => {
   });
 });
 
+describe("Urdu", () => {
+  it("refuses Kokoro on an Urdu channel, and the upgrade moves such a channel to Gemini", async () => {
+    await db.exec(`update channels set language='ur', tts_provider='gemini' where user_id='${A}'`);
+    await expect(db.exec(`update channels set tts_provider='kokoro' where user_id='${A}'`)).rejects.toThrow(/channels_urdu_voice/);
+    await db.exec(`update channels set tts_provider='babble' where user_id='${A}'`);
+    const old = await freshDb({ before: "20261231000000_urdu.sql" });
+    await old.exec(`update channels set language='ur', tts_provider='kokoro' where user_id='${A}'; update channels set language='en', tts_provider='kokoro' where user_id='${B}'`);
+    await old.migrate("20261231000000_urdu.sql"); await old.migrate("20261231000000_urdu.sql"); // safe to run twice
+    expect((await old.query("select language, tts_provider from channels order by language")).rows).toEqual([{ language: "en", tts_provider: "kokoro" }, { language: "ur", tts_provider: "gemini" }]);
+  });
+});
+
 describe("per-channel AI providers", () => {
   const channel = async (user: string) => (await db.query<{ id: string }>(`insert into channels (user_id, name, kind) values ('${user}','Extra','tech') returning id`)).rows[0]!.id;
   const provider = (user: string, ch: string | null) => db.query<{ id: string }>(`insert into ai_providers (user_id, channel_id, kind, label, model) values ('${user}',${ch ? `'${ch}'` : "null"},'gemini','G','m') returning id`).then((r) => r.rows[0]!.id);

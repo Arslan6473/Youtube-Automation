@@ -33,6 +33,15 @@ export const api = {
     times.forEach((t, i) => { renderFrame(fx, { timeline: tl, cast: PRESET_CHARACTERS, title: story.title }, t); x.drawImage(f, i * 400, 0, 395, 711); });
     return c.toDataURL("image/jpeg", 0.88);
   },
+  /** One frame of an Urdu episode with its caption and title card, plus proof that Nastaliq, not a fallback font, drew them. */
+  async urdu() {
+    await loadFonts();
+    const story = mockStory({ category: "everyday", language: "ur", durationSec: 40, cast: PRESET_CHARACTERS, recent: [], seed: 0 }), tl = buildTimeline(story), clip = tl.dialogue[1]!, t = Math.min(2.2, (clip.audioStart + clip.audioEnd) / 2);
+    const frame = (subtitles: boolean) => { const [f, fx] = canvas(1080, 1920); renderFrame(fx, { timeline: tl, cast: PRESET_CHARACTERS, title: story.title, subtitles }, t); return [f, fx.getImageData(0, 1300, 1080, 460).data] as const; };
+    const [shown, a] = frame(true), [, b] = frame(false); let changed = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i]! - b[i]!) + Math.abs(a[i + 1]! - b[i + 1]!) + Math.abs(a[i + 2]! - b[i + 2]!) > 60) changed++;
+    const m = document.createElement("canvas").getContext("2d")!, width = (font: string) => { m.font = font; return m.measureText(clip.text).width; };
+    return { text: clip.text, at: t, fontReady: document.fonts.check('700 80px "Noto Nastaliq Urdu"', clip.text), captionPixels: changed, nastaliqWidth: width('700 80px "Noto Nastaliq Urdu"'), fallbackWidth: width("700 80px monospace"), png: shown.toDataURL("image/png") };
+  },
 };
 Object.assign(window, { api });
 import { produceEpisode } from "@/engine/pipeline";

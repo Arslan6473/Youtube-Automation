@@ -13,6 +13,17 @@ const CASES = [
   { name: "ffmpeg-fallback", provider: "babble", seed: 2, path: "ffmpeg", force: "ffmpeg", browser: CHROME },
 ].filter((c) => !only || c.name === only);
 
+// Urdu captions: Nastaliq is loaded and draws the caption (not tofu boxes from a fallback font), right to left.
+if ((!only || only === "urdu-captions") && CHROME) {
+  const h = await openHarness();
+  try {
+    const r = await h.page.evaluate(() => window.api.urdu()); writeFileSync(`${out}/urdu-captions.png`, Buffer.from(r.png.split(",")[1], "base64"));
+    assert.ok(r.fontReady, "Noto Nastaliq Urdu did not load"); assert.ok(r.captionPixels > 4000, `the Urdu caption drew only ${r.captionPixels} pixels`);
+    assert.ok(Math.abs(r.nastaliqWidth - r.fallbackWidth) > 20, `Nastaliq and a fallback font measure the same (${r.nastaliqWidth}), so Nastaliq is not drawing`);
+    console.log(`\nurdu-captions:\n  PASS "${r.text}" at ${r.at.toFixed(1)}s: ${r.captionPixels} caption pixels, see tests/output/urdu-captions.png`);
+  } finally { await h.close(); }
+}
+
 for (const c of CASES) {
   if (!c.browser) { console.log(`\n${c.name}: SKIPPED, browser not installed`); continue; }
   const h = await openHarness({ executablePath: c.browser });

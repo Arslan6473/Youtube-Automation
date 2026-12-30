@@ -119,6 +119,26 @@ try {
     assert.deepEqual(await write(ch2), ["e2e-channel-key"], "the second channel did not use its own key"); assert.deepEqual(await write(ch1), ["e2e-gemini-key"], "the first channel used another channel's key");
     await page.goto(`${APP}/providers`); await page.getByRole("heading", { name: "1. Google Gemini" }).waitFor(); await page.getByRole("heading", { name: "2. Google Gemini" }).waitFor(); // own first, then shared
   });
+  await step("an Urdu channel: Kokoro is refused, Gemini speaks Urdu with a Hindi fallback, and the episode renders", async () => {
+    const voice = () => sql(`select tts_provider from channels where id='${ch2}'`), urduEpisode = { channelId: ch2, category: "friends", language: "ur", durationSec: 40, characters: [], premise: null };
+    assert.equal((await post(page, "/api/automation", { channelId: ch2, language: "en", tts_provider: "kokoro" }, "PATCH")).status, 200);
+    const refused = await post(page, "/api/automation", { channelId: ch2, language: "ur", tts_provider: "kokoro" }, "PATCH"); assert.equal(refused.status, 400); assert.match(refused.body.error, /Kokoro cannot speak Urdu/); assert.equal(voice(), "kokoro");
+    const early = await post(page, "/api/episodes/generate", urduEpisode); assert.equal(early.status, 400); assert.match(early.body.error, /Kokoro cannot speak Urdu/);
+    // Switching a Kokoro channel to Urdu moves it to Gemini.
+    assert.equal((await post(page, "/api/automation", { channelId: ch2, language: "ur" }, "PATCH")).status, 200); assert.equal(voice(), "gemini"); assert.equal(sql(`select language from channels where id='${ch2}'`), "ur");
+    await page.goto(`${APP}/automation`); await page.getByText("Urdu is spoken by Gemini TTS").waitFor(); assert.equal(await page.getByLabel("Voice provider").locator('option[value="kokoro"]').count(), 0); await shot("automation-urdu");
+    await page.goto(`${APP}/audio`); await page.getByLabel("Voice provider").waitFor(); assert.equal(await page.getByLabel("Voice provider").locator('option[value="kokoro"]').count(), 0);
+    google.state.refuseUrdu = 1; const from = google.state.tts.length, r = await post(page, "/api/episodes/generate", urduEpisode); assert.equal(r.status, 200, JSON.stringify(r.body)); const id = r.body.id;
+    assert.equal(google.state.storyLanguages.at(-1), "ur", "the writer was not asked for Urdu script"); assert.match(sql(`select title from episodes where id='${id}'`), /[\u0600-\u06FF]/);
+    const w = await worker(); assert.equal(w.code, 0, w.out); assert.match(w.out, /Rendered 1, published 0/); assert.equal(status(id), "awaiting_approval");
+    const tts = google.state.tts.slice(from), refusedLine = tts.find((x) => !x.ok);
+    assert.ok(refusedLine && refusedLine.lang === "ur", JSON.stringify(tts.slice(0, 3))); assert.deepEqual(tts.filter((x) => x.lang === "hi").map((x) => x.text), [refusedLine.text], "the refused Urdu line was not retried as Hindi from the same text");
+    assert.ok(tts.filter((x) => x.lang === "ur" && x.ok).length >= 10); assert.deepEqual([...new Set(tts.map((x) => x.key))], ["e2e-channel-key"], "Urdu voices did not use the channel's own Gemini key");
+    assert.match(sql(`select string_agg(message, ' | ') from generation_logs where episode_id='${id}' and level='info'`), /spoken in Urdu, 1 in Hindi/);
+    await page.goto(`${APP}/episodes/${id}`); await page.waitForFunction(() => document.querySelector("video")?.readyState >= 1); await shot("episode-urdu");
+    assert.equal((await post(page, `/api/episodes/${id}`, {}, "DELETE")).status, 200);
+    assert.equal((await post(page, "/api/automation", { channelId: ch2, language: "en", tts_provider: "babble" }, "PATCH")).status, 200);
+  });
   await step("every kind can be chosen; a tech channel makes no daily video and logs no error", async () => {
     const made = await post(page, "/api/channels", { name: "Tech later", kind: "tech" }); assert.equal(made.status, 200, JSON.stringify(made.body)); const ch3 = made.body.id; assert.equal(sql(`select kind from channels where id='${ch3}'`), "tech");
     assert.equal((await post(page, "/api/automation", { channelId: ch3, enabled: true }, "PATCH")).status, 200);

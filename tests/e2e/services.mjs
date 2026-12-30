@@ -64,14 +64,14 @@ export async function startGateway() {
   return { files, close: () => server.close() };
 }
 
-/** Google OAuth, YouTube Data API with a strict resumable-upload protocol and injected faults, and a Gemini chat endpoint. */
+/** Google OAuth, YouTube Data API with a strict resumable-upload protocol and injected faults, and Gemini chat and text-to-speech endpoints. */
 export async function startGoogle() {
   const vite = await createVite({ root, configFile: false, logLevel: "error", server: { middlewareMode: true }, appType: "custom", resolve: { alias: { "@": path.join(root, "src") } }, cacheDir: path.join(root, "node_modules/.vite-e2e") });
-  const { mockStory, MOCK_TEMPLATES } = await vite.ssrLoadModule("/src/core/mock-stories.ts"), { PRESET_CHARACTERS } = await vite.ssrLoadModule("/src/core/characters.ts");
+  const { mockStory, MOCK_TEMPLATES, MOCK_URDU_TEMPLATES } = await vite.ssrLoadModule("/src/core/mock-stories.ts"), { PRESET_CHARACTERS } = await vite.ssrLoadModule("/src/core/characters.ts");
   // Each OAuth client has its own secret. Codes and tokens are bound to the client that asked for them, and say which YouTube channel signed in.
   // `nextChannel` makes the next consent sign in as that channel, whatever the client's usual account is.
   const CLIENTS = { e2e: { secret: "e2e-google-secret", channel: "UC1" }, "client-2.apps.googleusercontent.com": { secret: "client-2-secret-value", channel: "UC2" } }, CHANNELS = { UC1: "Test Toons", UC2: "Tech Toons" };
-  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, storyKeys: [], seed: 0, nextChannel: null, access: new Map(), refresh: new Map() };
+  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, storyKeys: [], storyLanguages: [], tts: [], refuseUrdu: 0, seed: 0, nextChannel: null, access: new Map(), refresh: new Map() };
   const grant = (client, channel) => { const n = client === "e2e" && channel === "UC1" ? null : randomBytes(4).toString("hex"), g = { client, channel, at: n ? `at-${n}` : "at", rt: n ? `rt-${n}-secret` : "rt-super-secret" }; s.access.set(g.at, g); s.refresh.set(g.rt, g); return g; };
   grant("e2e", "UC1");
   const server = await listen(P.google, async (req, res) => {
@@ -91,10 +91,23 @@ export async function startGoogle() {
       s.storyKeys.push(key);
       if (s.brokenDrafts-- > 0) return json(res, 200, { choices: [{ message: { content: '{"title":"Half a story"}' } }] });
       const ask = msg.find((m) => m.role === "user").content, cast = PRESET_CHARACTERS.filter((c) => ask.includes(`- ${c.slug} `)), category = /category value "(\w+)"/.exec(ask)[1], n = s.seed++ % MOCK_TEMPLATES.length;
-      const story = { ...MOCK_TEMPLATES[n]([cast[0], cast[1]], {}), category, language: "en", durationSec: 40, characters: [cast[0].slug, cast[1].slug] }; void mockStory;
+      // An Urdu request (its prompt asks for Urdu script) gets the Urdu story.
+      const urdu = ask.includes('Language value: "ur"') && /Urdu script/.test(ask); s.storyLanguages.push(urdu ? "ur" : "en");
+      const story = { ...(urdu ? MOCK_URDU_TEMPLATES[0] : MOCK_TEMPLATES[n])([cast[0], cast[1]], {}), category, language: urdu ? "ur" : "en", durationSec: 40, characters: [cast[0].slug, cast[1].slug] }; void mockStory;
       // After every template has been used once, later stories get a fresh title and summary, so the app's repeat check accepts them.
       if (s.seed > MOCK_TEMPLATES.length) { const w = () => randomBytes(4).toString("hex"); Object.assign(story, { title: `Fresh Idea ${w()}`, summary: `${w()} ${w()} ${w()} ${w()} ${w()}.` }); }
       return json(res, 200, { choices: [{ message: { content: "```json\n" + JSON.stringify(story) + "\n```" } }] });
+    }
+    if (u.pathname === "/v1beta/interactions") {
+      // Gemini text to speech. `refuseUrdu` makes that many Urdu requests come back with text and no audio, as a refusal would.
+      const key = req.headers["x-goog-api-key"], b = JSON.parse(body), ask = b.input[0].content[0].text, lang = /ur-PK/.test(ask) ? "ur" : /hi-IN/.test(ask) ? "hi" : "other", text = ask.slice(ask.indexOf(": ") + 2);
+      if (!["e2e-gemini-key", "e2e-channel-key"].includes(key)) return json(res, 400, { error: { message: "API key not valid" } });
+      const refused = lang === "ur" && s.refuseUrdu > 0; if (refused) s.refuseUrdu--; s.tts.push({ key, lang, text, ok: !refused });
+      if (refused) return json(res, 200, { outputs: [{ type: "text", text: "I can't produce speech in that language." }] });
+      // A voiced buzz about as long as the words would take to say, so the episode lands inside 30 to 60 seconds.
+      const rate = 24000, sec = 0.3 + 0.4 * text.split(/\s+/).length, pcm = Buffer.alloc(Math.round(sec * rate) * 2);
+      for (let i = 0; i < pcm.length / 2; i++) { const t = i / rate; pcm.writeInt16LE(Math.round(9000 * Math.sin(Math.PI * Math.min(1, t / sec)) * (Math.sin(2 * Math.PI * 160 * t) + 0.5 * Math.sin(2 * Math.PI * 320 * t) * Math.sin(2 * Math.PI * 4 * t))), i * 2); }
+      return json(res, 200, { outputs: [{ type: "audio", mime_type: `audio/L16;codec=pcm;rate=${rate}`, data: pcm.toString("base64") }] });
     }
     const who = s.access.get((req.headers.authorization ?? "").replace(/^Bearer /, "")); if (!who) return json(res, 401, { error: { message: "Invalid Credentials", errors: [{ reason: "authError" }] } });
     if (u.pathname === "/youtube/v3/channels") return json(res, 200, { items: [{ id: who.channel, snippet: { title: CHANNELS[who.channel], thumbnails: {} }, contentDetails: { relatedPlaylists: { uploads: `UU${who.channel.slice(2)}` } } }] });
