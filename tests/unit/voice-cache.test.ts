@@ -7,23 +7,27 @@ import { speechWithGaps } from "./speech";
 // A stand-in for our /api/tts route: one line becomes speech; several lines come back read with pauses, as Gemini is asked to.
 type Body = { language: string; text?: string; lines?: string[] };
 const calls: Body[] = [];
-let refuseUrdu = false, gap = 1.5, quota: { retryAfter?: number }[] = [];
-const audio = (texts: string[]) => new Response(speechWithGaps(texts, gap).buffer as ArrayBuffer);
+let refuseUrdu = false, gap = 1.5, quota: { retryAfter?: number }[] = [], down = 0, stretch = 1, inner = 0;
+const audio = (texts: string[]) => new Response(speechWithGaps(texts, gap, 24000 * stretch).buffer as ArrayBuffer);
 vi.mock("@/lib/api", () => ({
   apiFetch: vi.fn(async (_url: string, body: Body) => {
     calls.push(body);
     const q = quota.shift(); if (q) return new Response(JSON.stringify({ error: "quota", reason: "quota", ...(q.retryAfter !== undefined ? { retryAfter: String(q.retryAfter) } : {}) }), { status: 429 });
+    if (body.lines && down > 0) { down--; return new Response(JSON.stringify({ error: "Gemini did not answer in time", reason: "unavailable" }), { status: 503 }); }
     if (refuseUrdu && body.language === "ur") return new Response(JSON.stringify({ error: "no audio", reason: "no_audio" }), { status: 502 });
+    if (body.lines && inner) { const [a, ...rest] = body.lines, w = a!.split(" "), h = Math.ceil(w.length / 2); return new Response(speechWithGaps([w.slice(0, h).join(" "), w.slice(h).join(" "), ...rest], [inner, ...rest.map(() => gap)]).buffer as ArrayBuffer); }
     return audio(body.lines ?? [body.text!]);
   }),
 }));
 vi.mock("@/engine/audio/pcm", async (orig) => ({ ...(await orig<typeof import("@/engine/audio/pcm")>()), decodeAudio: vi.fn(async (b: ArrayBuffer) => ({ samples: new Float32Array(b), sampleRate: 24000 })) }));
 
 const { prepareVoices } = await import("@/engine/pipeline");
-const { geminiPacing, geminiProvider, QUOTA_USED_UP } = await import("@/engine/audio/tts/gemini");
-const sleeps: number[] = [];
+const { batchesOf, BATCH, geminiPacing, geminiProvider, QUOTA_USED_UP } = await import("@/engine/audio/tts/gemini");
+const { durationOf } = await import("@/engine/audio/pcm");
+const { estimateSpeechSec } = await import("@/core/story");
+const sleeps: number[] = [], STRETCH = 1.3; // speech this slow makes the episode too long at normal speed, and fits once re-timed
 geminiPacing.ms = 0; geminiPacing.sleep = async (ms) => { sleeps.push(ms); };
-beforeEach(() => { calls.length = 0; sleeps.length = 0; refuseUrdu = false; gap = 1.5; quota = []; });
+beforeEach(() => { calls.length = 0; sleeps.length = 0; refuseUrdu = false; gap = 1.5; quota = []; down = 0; stretch = 1; inner = 0; });
 
 const story = (seed = 3) => mockStory(request({ language: "ur", seed }));
 const speakers = (s: ReturnType<typeof story>) => new Set(s.scenes.flatMap((x) => x.beats).filter((b) => b.text).map((b) => b.character)).size;
@@ -54,6 +58,49 @@ describe("Gemini voices per episode", () => {
     const s = story(7); globalThis.fetch = vi.fn(async () => audio(["سلام"])) as typeof fetch;
     await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "c4", saved: Object.fromEntries(lineIds(s).map((id) => [id, `https://x.test/${id}.wav`])) });
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("batch size and failures", () => {
+  const many = Array.from({ length: 14 }, (_, i) => `یہ جملہ نمبر ${i + 1} ہے اور یہ تھوڑا سا لمبا ہے تاکہ وقت لگے۔`);
+  it("splits a speaker's lines into batches of at most six lines and about 25 seconds, in order", () => {
+    const b = batchesOf(many);
+    expect(b.flat()).toEqual(many); expect(b.length).toBeGreaterThan(2);
+    for (const x of b) { expect(x.length).toBeLessThanOrEqual(BATCH.lines); if (x.length > 1) expect(x.reduce((a, t) => a + estimateSpeechSec(t), 0)).toBeLessThanOrEqual(BATCH.seconds); }
+  });
+  it("sends one request per batch", async () => {
+    const session = new Map<string, unknown>(); await geminiProvider.prefetch!({ texts: many, voice: CAST[0]!.voice, language: "ur", channelId: "b1", session });
+    expect(calls).toHaveLength(batchesOf(many).length); expect(session.size).toBe(many.length);
+  });
+  it("voices the lines one by one when a batch fails for a reason other than quota or the key", async () => {
+    down = 100; const s = story(8), r = await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "b2" });
+    expect(Object.keys(r.voices).sort()).toEqual(lineIds(s).sort()); expect(calls.filter((c) => c.text)).toHaveLength(lineIds(s).length);
+  });
+  it("still stops on quota during a batch", async () => {
+    quota = [{ retryAfter: 40_000 }];
+    await expect(prepareVoices({ story: story(9), cast: CAST, provider: "gemini", channelId: "b3" })).rejects.toMatchObject({ reason: "quota" }); expect(calls).toHaveLength(1);
+  });
+});
+
+describe("saved takes and re-timing", () => {
+  const asFetch = (pcms: Record<string, Float32Array>) => vi.fn(async (url: string) => new Response(pcms[url.split("/").pop()!.replace(".wav", "")]!.buffer as ArrayBuffer)) as unknown as typeof fetch;
+  it("a second render of an episode that needed re-timing re-times the app's own takes and makes no requests", async () => {
+    stretch = STRETCH; const s = story(10), kept: Record<string, Float32Array> = {};
+    const first = await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "r1", onTake: async (id, pcm) => { kept[id] = pcm.samples; } });
+    expect(first.timeline.fit).toBe("ok"); expect(Object.keys(kept).sort()).toEqual(lineIds(s).sort());
+    calls.length = 0; globalThis.fetch = asFetch(kept);
+    const saved = Object.fromEntries(lineIds(s).map((id) => [id, `https://x.test/${id}.wav`]));
+    const second = await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "r1", saved });
+    expect(calls).toHaveLength(0); expect(second.timeline.fit).toBe("ok");
+    // The owner's own recordings keep their timing.
+    const rec = lineIds(s)[0]!, third = await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "r1", saved, recorded: [rec] });
+    expect(durationOf(third.voices[rec]!.pcm)).toBeCloseTo(kept[rec]!.length / 24000, 3); expect(durationOf(third.voices[lineIds(s)[1]!]!.pcm)).not.toBeCloseTo(kept[lineIds(s)[1]!]!.length / 24000, 3);
+  });
+  it("uses but does not keep lines cut from a batch with a small margin", async () => {
+    // Every batch is read with a 0.55 s pause inside its first line, against 0.9 s between lines: the cut is right, but not sure.
+    gap = 0.9; inner = 0.55; const s = story(11), kept: string[] = [];
+    const r = await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "r2", onTake: async (id) => { kept.push(id); } });
+    expect(Object.keys(r.voices)).toHaveLength(lineIds(s).length); expect(calls.every((c) => c.lines)).toBe(true); expect(kept).toEqual([]);
   });
 });
 

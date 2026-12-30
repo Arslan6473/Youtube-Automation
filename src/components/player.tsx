@@ -11,12 +11,12 @@ import { loadFonts, needsRtlFont, renderFrame, type RenderInput } from "@/engine
 import { Button, Notice } from "./ui";
 import { cx } from "@/lib/cx";
 
-export type PlayerProps = { story: Story; cast: CastMember[]; channelId: string; title: string; seed: number; provider: TtsProviderId; levels: MixLevels; subtitles: boolean; saved: Record<string, string> };
+export type PlayerProps = { story: Story; cast: CastMember[]; channelId: string; title: string; seed: number; provider: TtsProviderId; levels: MixLevels; subtitles: boolean; saved: Record<string, string>; recorded?: string[] };
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const LANES = ["bg-sun", "bg-sky", "bg-mint", "bg-coral"];
 
 /** Live preview using the same renderFrame and mixer as the export. Silent with estimated timing until voices are loaded. */
-export function Player({ story, cast, channelId, title, seed, provider, levels, subtitles, saved }: PlayerProps) {
+export function Player({ story, cast, channelId, title, seed, provider, levels, subtitles, saved, recorded }: PlayerProps) {
   const draft = useMemo(() => buildTimeline(story), [story]);
   const canvas = useRef<HTMLCanvasElement>(null), audio = useRef<{ ctx: AudioContext; buf: AudioBuffer } | null>(null), src = useRef<AudioBufferSourceNode | null>(null), clock = useRef({ at: 0, from: 0 });
   const [voiced, setVoiced] = useState<{ tl: Timeline; env: RenderInput["envelopes"] } | null>(null), [t, setT] = useState(0), [playing, setPlaying] = useState(false), [note, setNote] = useState<string | null>(null), [error, setError] = useState<string | null>(null), [captions, setCaptions] = useState(subtitles);
@@ -39,7 +39,7 @@ export function Player({ story, cast, channelId, title, seed, provider, levels, 
   const addVoices = async () => {
     halt(); setError(null); setNote("Preparing voices");
     try {
-      const { voices, timeline } = await prepareVoices({ story, cast, channelId, provider, saved, onProgress: (p) => setNote(p.note) }); setNote("Mixing");
+      const { voices, timeline } = await prepareVoices({ story, cast, channelId, provider, saved, recorded, onProgress: (p) => setNote(p.note) }); setNote("Mixing");
       const buf = await mixAudio(timeline, pcmFor(voices), seed, levels); audio.current ??= { ctx: new AudioContext(), buf }; audio.current.buf = buf; setVoiced({ tl: timeline, env: envelopesFor(voices) }); setT(0);
     } catch (e) { setError((e as Error).message); } finally { setNote(null); }
   };
