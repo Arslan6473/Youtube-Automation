@@ -13,7 +13,11 @@ export interface TtsProvider {
   label: string;
   note: string;
   languages: readonly Language[];
+  /** Its voices cost quota, so generated lines are kept as saved takes and a retry never asks again. */
+  savesTakes?: boolean;
   prepare?(onProgress: (message: string) => void): Promise<void>;
+  /** Voices several lines of one character in one go, filling `session` for `synthesize`. */
+  prefetch?(req: { texts: string[]; voice: VoiceProfile; language: Language; channelId?: string; session: Map<string, unknown> }): Promise<void>;
   synthesize(req: TtsRequest): Promise<Pcm>;
 }
 /** `status` is the HTTP status of a server-side voice, and `reason` the server's classification of the failure, when there was one. */

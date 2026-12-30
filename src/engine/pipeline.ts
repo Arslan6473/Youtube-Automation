@@ -23,6 +23,8 @@ export type VoiceOptions = {
   channelId?: string;
   /** Signed URLs of takes to reuse (recordings and earlier synthesis), by beat id. */
   saved?: Record<string, string>;
+  /** Keeps a freshly voiced line (at normal tempo) as a saved take, for providers whose voices cost quota. Best effort. */
+  onTake?: (beatId: string, pcm: Pcm) => Promise<void>;
   onProgress?: (p: Progress) => void; signal?: AbortSignal;
 };
 
@@ -38,9 +40,12 @@ export async function prepareVoices(o: VoiceOptions): Promise<{ voices: Record<s
   const lines = o.story.scenes.flatMap((s, si) => s.beats.flatMap((b, bi) => (b.text ? [{ id: beatId(si, bi), text: b.text, character: b.character }] : [])));
   const say = (fraction: number, note: string) => o.onProgress?.({ stage: "audio", fraction, note });
   const voices: Record<string, VoiceTake> = {}, session = new Map<string, unknown>();
+  // The first pass goes character by character, so a provider can voice all of a character's lines in one request,
+  // and each character's takes are saved before the next one spends quota.
+  const byCharacter = [...new Set(lines.map((l) => l.character))].flatMap((c) => lines.filter((l) => l.character === c));
   const run = async (tempo: number) => {
-    let i = 0;
-    for (const l of lines) {
+    let i = 0, batched: string | null = null;
+    for (const l of tempo === 1 ? byCharacter : lines) {
       if (o.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
       say(i++ / lines.length, `Voicing line ${i} of ${lines.length}`);
       if (voices[l.id]?.source === "saved") continue; // a saved take keeps its own timing and is never voiced again
@@ -53,9 +58,14 @@ export async function prepareVoices(o: VoiceOptions): Promise<{ voices: Record<s
       }
       const member = o.cast.find((c) => c.slug === l.character);
       if (!member) throw new Error(`Character "${l.character}" no longer exists`);
+      if (tempo === 1 && provider.prefetch && batched !== l.character) {
+        batched = l.character;
+        await provider.prefetch({ texts: lines.filter((x) => x.character === l.character && !o.saved?.[x.id]).map((x) => x.text), voice: member.voice, language: o.story.language, channelId: o.channelId, session });
+      }
       const pcm = await speak(o.provider, { text: l.text, voice: member.voice, language: o.story.language, tempo, channelId: o.channelId, session });
       voices[l.id] = { pcm, source: "generated", language: pcm.spokenAs ?? o.story.language };
       if (!voices[l.id]!.pcm.samples.length) throw new Error(`The voice provider returned silence for "${l.text}"`);
+      if (tempo === 1 && provider.savesTakes && o.onTake) await o.onTake(l.id, pcm).catch(() => {}); // a lost take only costs a request on a retry
     }
   };
   const needsModel = lines.some((l) => !o.saved?.[l.id]);

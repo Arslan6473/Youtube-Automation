@@ -1,7 +1,8 @@
 import type { CastMember } from "@/core/characters";
 import type { Story } from "@/core/story";
 import type { MixLevels } from "@/engine/audio/mix";
-import type { TtsProviderId } from "@/engine/audio/tts/types";
+import { durationOf, encodeWav, type Pcm } from "@/engine/audio/pcm";
+import type { TtsError, TtsProviderId } from "@/engine/audio/tts/types";
 import type { Progress } from "@/engine/pipeline";
 import { api } from "./api";
 
@@ -27,18 +28,20 @@ export async function runRenderJob(o: { episodeId?: string; onProgress?: (p: Run
   let last: Progress = { stage: "audio", fraction: 0, note: "Starting" }, misses = 0;
   const show = (p: RunProgress) => o.onProgress?.(p), tell = (p: Progress) => { last = p; show({ episodeId: job.episodeId, title: job.title, ...p }); };
   tell(last);
+  // Lines voiced with a quota-limited voice are kept as saved takes, so a retry or re-render never asks for them again.
+  const keepTake = async (beatId: string, pcm: Pcm) => { const { path, url } = await send({ op: "take-url", beatId }) as { path: string; url: string }; await putFile(url, new Blob([encodeWav(pcm)], { type: "audio/wav" })); await send({ op: "take", beatId, path, durationSec: durationOf(pcm), spokenAs: pcm.spokenAs ?? null }); };
   // The heartbeat renews the lease. A 409 means another renderer owns the job now, so stop immediately.
   const beat = setInterval(() => { send({ op: "progress", ...last }).then(() => { misses = 0; }, (e) => { if (e.status === 409 || ++misses > 8) stop.abort(); }); }, 6000);
   try {
-    const { produceEpisode } = await import("@/engine/pipeline"), r = await produceEpisode({ story: job.story, cast: job.cast, title: job.title, seed: job.seed, provider: job.ttsProvider, channelId: job.channelId, saved: job.saved, levels: job.levels, subtitles: job.subtitles, onProgress: tell, signal: stop.signal });
+    const { produceEpisode } = await import("@/engine/pipeline"), r = await produceEpisode({ story: job.story, cast: job.cast, title: job.title, seed: job.seed, provider: job.ttsProvider, channelId: job.channelId, saved: job.saved, levels: job.levels, subtitles: job.subtitles, onProgress: tell, signal: stop.signal, onTake: keepTake });
     const urls = await send({ op: "upload-urls" }) as { video: string; thumbnail: string }, up = (f: number) => show({ episodeId: job.episodeId, title: job.title, stage: "upload", fraction: f, note: `Saving ${(r.blob.size / 1048576).toFixed(1)} MB` });
     up(0); await putFile(urls.thumbnail, r.thumbnail); await putFile(urls.video, r.blob, up);
     tell({ stage: "validation", fraction: 0.8, note: "Server is checking the stored file" }); clearInterval(beat);
     return { episodeId: job.episodeId, publishingJobId: (await send({ op: "complete", ...(r.voiceNote ? { voiceNote: r.voiceNote } : {}) }) as { publishingJobId: string | null }).publishingJobId };
   } catch (e) {
-    const message = stop.signal.aborted ? "Rendering was cancelled" : (e as Error).message;
-    await send({ op: "fail", stage: last.stage, error: message, permanent: (e as Error).name === "LengthError" }).catch(() => {}); // already recorded when the server rejected it
-    throw new Error(message);
+    const message = stop.signal.aborted ? "Rendering was cancelled" : (e as Error).message, quota = (e as TtsError).reason === "quota";
+    await send({ op: "fail", stage: last.stage, error: message, permanent: (e as Error).name === "LengthError", quota }).catch(() => {}); // already recorded when the server rejected it
+    throw Object.assign(new Error(message), quota ? { name: "QuotaError" } : {});
   } finally { clearInterval(beat); }
 }
 

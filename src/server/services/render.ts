@@ -2,13 +2,14 @@ import "server-only";
 import { isBuilt } from "@/core/channels";
 import { UrlSource } from "mediabunny";
 import type { Stage } from "@/core/status";
+import type { Language } from "@/core/vocab";
 import { validateVideo } from "@/core/validate-video";
 import type { GenerationJobRow } from "../db/types";
 import { HttpError, type Actor } from "../http";
 import { dropSecret } from "../secrets";
 import { adminDb, BUCKET, must, ok } from "../supabase";
 import { channelOf, getCast, getEpisode, getStory, log, remoteSize, removeFiles, signedUrl, signedUrls, workerHealth } from "./common";
-import { savedTakes, voiceCheck } from "./episodes";
+import { savedTakes, saveTake, takeLine, takePath, voiceCheck } from "./episodes";
 import { enqueuePublish } from "./publishing";
 
 /** Leases one render job and returns everything the browser pipeline needs. */
@@ -79,10 +80,23 @@ export async function completeRender(actor: Actor, jobId: string, token: string,
   return { status: "awaiting_approval", publishingJobId: null };
 }
 
-async function failJob(job: GenerationJobRow, stage: Stage, message: string, permanent = false) {
-  const db = adminDb(), again = !permanent && job.attempts < job.max_attempts;
-  const rows = must(await db.from("generation_jobs").update({ status: again ? "queued" : "failed", error: message, lease_token: null, lease_until: null, note: null }).eq("id", job.id).eq("lease_token", job.lease_token!).select("id")); if (!rows[0]) return;
+/**
+ * Ends a render attempt. `quota` (the voice service's free limit is used up) gives the attempt back and leaves the
+ * episode queued for the next run: the lines voiced so far are saved takes, so that run only voices the rest.
+ */
+async function failJob(job: GenerationJobRow, stage: Stage, message: string, permanent = false, quota = false) {
+  const db = adminDb(), again = quota || (!permanent && job.attempts < job.max_attempts);
+  const rows = must(await db.from("generation_jobs").update({ status: again ? "queued" : "failed", error: message, lease_token: null, lease_until: null, note: null, ...(quota ? { attempts: Math.max(0, job.attempts - 1) } : {}) }).eq("id", job.id).eq("lease_token", job.lease_token!).select("id")); if (!rows[0]) return;
   ok(await db.from("episodes").update({ status: again ? "ready_to_render" : "failed", failed_stage: stage, error: message }).eq("id", job.episode_id).eq("status", "rendering"));
-  await log(job.user_id, job.episode_id, stage, "error", `${message}${again ? " (will retry)" : ""}`);
+  await log(job.user_id, job.episode_id, stage, quota ? "warn" : "error", `${message}${again && !quota ? " (will retry)" : ""}`);
 }
-export async function failRender(actor: Actor, jobId: string, token: string, stage: "audio" | "render" | "validation", message: string, permanent = false) { await failJob(await held(actor, jobId, token), stage, message.slice(0, 600), permanent); }
+export async function failRender(actor: Actor, jobId: string, token: string, stage: "audio" | "render" | "validation", message: string, permanent = false, quota = false) { await failJob(await held(actor, jobId, token), stage, message.slice(0, 600), permanent && !quota, quota); }
+
+/** Where the renderer uploads a line it voiced, before `renderTake` keeps it. */
+export async function renderTakeUrl(actor: Actor, jobId: string, token: string, beatId: string) {
+  const job = await held(actor, jobId, token), ep = await getEpisode(job.user_id, job.episode_id); await takeLine(ep, beatId);
+  const path = takePath(ep, beatId); return { path, url: must(await adminDb().storage.from(BUCKET).createSignedUploadUrl(path)).signedUrl };
+}
+export async function renderTake(actor: Actor, jobId: string, token: string, t: { beatId: string; path: string; durationSec: number; spokenAs?: Language | null }) {
+  const job = await held(actor, jobId, token); await saveTake(await getEpisode(job.user_id, job.episode_id), { ...t, source: "generated" });
+}

@@ -71,3 +71,17 @@ export function geminiFailureMessage(reason: TtsFailure, detail: string): string
  */
 export const takeProvider = (provider: string, spokenAs?: Language | null) => (spokenAs ? `${provider}:${spokenAs}` : provider);
 export const takeSpokenAs = (provider: string | null | undefined): Language | null => (provider?.split(":")[1] as Language | undefined) ?? null;
+
+/** The words sent to Gemini. Several lines are one paragraph each, with a request for a long pause after each. */
+export function speechPrompt(style: string, lines: string[]): string {
+  if (lines.length === 1) return `Say in ${style}: ${lines[0]}`;
+  return `Say in ${style}. Read each paragraph below in order as a separate line, and leave about one and a half seconds of silence after each one:\n\n${lines.join("\n\n")}`;
+}
+
+/** Seconds Gemini asks us to wait after a quota reply, from its RetryInfo ("37s") or a Retry-After header. */
+export function retryAfter(body: unknown, header: string | null): number | null {
+  const details = (body as { error?: { details?: { retryDelay?: string }[] } } | null)?.error?.details ?? [];
+  const delay = details.map((d) => /^(\d+(?:\.\d+)?)s$/.exec(d.retryDelay ?? "")?.[1]).find(Boolean) ?? header;
+  const n = delay === null || delay === undefined ? NaN : Number(delay);
+  return Number.isFinite(n) && n >= 0 ? Math.ceil(n) : null;
+}

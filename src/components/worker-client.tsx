@@ -27,7 +27,10 @@ export function WorkerClient() {
         try {
           const r = await runRenderJob({ onProgress: (p) => { const s = `${p.title}: ${p.stage} ${Math.floor(p.fraction * 10) * 10}%`; if (s !== last) say((last = s)); } }); if (!r) break; out.rendered++; say(`Rendered episode ${r.episodeId}`);
           if (r.publishingJobId) { const p = await runPublish(r.publishingJobId); if (p.status === "published") { out.published++; say(`Published ${p.url}`); } else out.errors.push(p.error ?? "The upload did not finish"); }
-        } catch (e) { out.errors.push((e as Error).message); say(`Failed: ${(e as Error).message}`); }
+        } catch (e) {
+          out.errors.push((e as Error).message); say(`Failed: ${(e as Error).message}`);
+          if ((e as Error).name === "QuotaError") { say("Stopping: the voice quota is used up until the next run"); break; } // the episode stays queued
+        }
       }
       out.ok = out.errors.length === 0; return out;
     };

@@ -1,11 +1,11 @@
 import "server-only";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isBuilt, NOT_BUILT_NOTICE } from "@/core/channels";
 import type { CastMember } from "@/core/characters";
 import { metadataFromStory, normalizeMetadata, type VideoMetadata } from "@/core/metadata";
 import { beatId, checkStory, storySchema, type Story } from "@/core/story";
 import { canTransition, type EpisodeStatus } from "@/core/status";
-import { voiceProblem } from "@/core/tts-languages";
+import { takeProvider, voiceProblem } from "@/core/tts-languages";
 import { CATEGORIES, type Category, type Language } from "@/core/vocab";
 import type { TtsProviderId } from "@/engine/audio/tts/types";
 import type { EpisodeRow } from "../db/types";
@@ -135,3 +135,25 @@ export async function savedTakes(ep: EpisodeRow, story: Story, cast: CastMember[
   });
 }
 export const recordingFingerprint = (text: string) => createHash("sha256").update(`recorded:${text}`).digest("hex").slice(0, 32);
+
+/** The line a take belongs to, with its speaker. */
+export async function takeLine(ep: EpisodeRow, beatId: string) {
+  const story = await getStory(ep), [, s, b] = /^s(\d+)b(\d+)$/.exec(beatId) ?? [], beat = story?.scenes[+s!]?.beats[+b!];
+  if (!beat?.text) throw new HttpError(404, "That line does not exist");
+  const member = (await getCast(ep)).find((c) => c.slug === beat.character); if (!member) throw new HttpError(409, "The character for this line is missing");
+  return { text: beat.text, member };
+}
+/** Where a take is uploaded before `saveTake` attaches it. */
+export const takePath = (ep: EpisodeRow, beatId: string) => `${ep.user_id}/${ep.id}/audio/${beatId}-${randomUUID()}.wav`;
+
+/**
+ * Attaches an uploaded take to its line, replacing an older one. Used by Audio Studio and by the renderer, which keeps
+ * the lines it voiced with a paid-for (quota) voice so a retry never asks again. `spokenAs` records a Hindi reading of an Urdu line.
+ */
+export async function saveTake(ep: EpisodeRow, t: { beatId: string; path: string; source: "generated" | "recorded"; durationSec: number; spokenAs?: Language | null }) {
+  if (!t.path.startsWith(`${ep.user_id}/${ep.id}/audio/${t.beatId}-`) || t.path.includes("..")) throw new HttpError(400, "Unexpected file path");
+  const { text, member } = await takeLine(ep, t.beatId), db = adminDb(), provider = (await channelOf(ep)).tts_provider;
+  const old = must(await db.from("audio_assets").select("path").eq("episode_id", ep.id).eq("beat_id", t.beatId))[0];
+  ok(await db.from("audio_assets").upsert({ user_id: ep.user_id, episode_id: ep.id, beat_id: t.beatId, source: t.source, provider: t.source === "generated" ? takeProvider(provider, t.spokenAs && t.spokenAs !== ep.language ? t.spokenAs : null) : null, duration_sec: t.durationSec, path: t.path, fingerprint: t.source === "recorded" ? recordingFingerprint(text) : audioFingerprint(text, member, provider) }, { onConflict: "episode_id,beat_id" }));
+  if (old && old.path !== t.path) await removeFiles([old.path]).catch(() => {});
+}

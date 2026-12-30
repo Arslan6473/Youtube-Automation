@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { GEMINI_VOICES } from "@/core/characters";
-import { classifyGeminiFailure, geminiFailureMessage, speechStyle, TTS_FAILURE_STATUS, URDU_NEEDS_GEMINI_KEY, type TtsFailure } from "@/core/tts-languages";
+import { classifyGeminiFailure, geminiFailureMessage, retryAfter, speechPrompt, speechStyle, TTS_FAILURE_STATUS, URDU_NEEDS_GEMINI_KEY, type TtsFailure } from "@/core/tts-languages";
 import { LANGUAGES } from "@/core/vocab";
 import { env } from "@/server/env";
 import { HttpError, route, uuid } from "@/server/http";
@@ -10,16 +10,22 @@ import { adminDb, must } from "@/server/supabase";
 
 export const maxDuration = 60;
 /** `channelId` picks whose Gemini key speaks: that channel's own, then the shared ones. */
-const body = z.object({ text: z.string().min(1).max(200), voice: z.enum(GEMINI_VOICES), language: z.enum(LANGUAGES), channelId: uuid.optional() });
+/** Either one `text`, or several `lines` of one character, read in one request with long pauses so they can be cut apart again. */
+const line = z.string().min(1).max(200);
+const body = z.object({ text: line.optional(), lines: z.array(line).min(2).max(30).optional(), voice: z.enum(GEMINI_VOICES), language: z.enum(LANGUAGES), channelId: uuid.optional() }).refine((b) => !b.text !== !b.lines, "Send text or lines");
 /** Proxies Gemini text to speech so the key stays on the server. Returns WAV. */
 export const POST = route({ allow: ["user", "worker"], body, rate: [120, 600] }, async ({ body: b, actor }) => {
   const key = actor.kind === "user" ? await geminiKey(actor.userId, b.channelId ? (await getChannel(actor.userId, b.channelId)).id : null) : await workerKey(b.channelId);
   if (!key) throw new HttpError(409, b.language === "ur" ? URDU_NEEDS_GEMINI_KEY : "Gemini TTS needs a Gemini API key. Add one on the AI Providers page.", { reason: "no_key" });
-  const style = speechStyle(b.language, b.text);
+  const words = b.lines ?? [b.text!], style = speechStyle(b.language, words.join(" "));
   const fail = (reason: TtsFailure, detail: string) => new HttpError(TTS_FAILURE_STATUS[reason], geminiFailureMessage(reason, detail), { reason });
-  const res = await fetch(`${env.googleApi() ?? "https://generativelanguage.googleapis.com"}/v1beta/interactions`, { method: "POST", signal: AbortSignal.timeout(50_000), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts", input: [{ type: "user_input", content: [{ type: "text", text: `Say in ${style}: ${b.text}` }] }], response_format: { type: "audio" }, generation_config: { speech_config: [{ voice: b.voice }] } }) }).catch((e: Error) => { throw fail("unavailable", e.name === "TimeoutError" ? "no answer within 50 seconds" : e.message); });
+  const res = await fetch(`${env.googleApi() ?? "https://generativelanguage.googleapis.com"}/v1beta/interactions`, { method: "POST", signal: AbortSignal.timeout(50_000), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts", input: [{ type: "user_input", content: [{ type: "text", text: speechPrompt(style, words) }] }], response_format: { type: "audio" }, generation_config: { speech_config: [{ voice: b.voice }] } }) }).catch((e: Error) => { throw fail("unavailable", e.name === "TimeoutError" ? "no answer within 50 seconds" : e.message); });
   const raw = await res.json().catch(() => null);
-  if (!res.ok) { const detail = String(raw?.error?.message ?? raw?.[0]?.error?.message ?? res.status); throw fail(classifyGeminiFailure(res.status, detail), detail); }
+  if (!res.ok) {
+    const detail = String(raw?.error?.message ?? raw?.[0]?.error?.message ?? res.status), reason = classifyGeminiFailure(res.status, detail), e = fail(reason, detail), wait = retryAfter(raw, res.headers.get("retry-after"));
+    if (reason === "quota" && wait !== null) e.extra = { ...e.extra, retryAfter: String(wait) };
+    throw e;
+  }
   const audio = findAudio(raw); if (!audio) throw fail("no_audio", "");
   return new Response(toWav(Buffer.from(audio.data, "base64"), audio.mime), { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
 });
