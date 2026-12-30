@@ -49,7 +49,7 @@ export async function generateStory(userId: string, episodeId: string, deadline?
     const picked = ep.requested_characters.length ? all.filter((c) => ep.requested_characters.includes(c.slug)) : all;
     if (picked.length < 2) throw new Error("Choose at least two active characters");
     const recent = must(await db.from("episodes").select("title, summary").eq("user_id", userId).neq("id", ep.id).not("title", "is", null).order("created_at", { ascending: false }).limit(120)).map((e) => ({ title: e.title!, summary: e.summary ?? "" }));
-    const { providers, skipped } = await providersFor(userId);
+    const { providers, skipped } = await providersFor(userId, ep.channel_id);
     for (const s of skipped) await log(userId, ep.id, "story", "warn", s);
     const { story, provider } = await writeStory({
       request: { category: ep.category as Category, language: ep.language, durationSec: ep.duration_sec, cast: picked, premise: ep.premise ?? undefined, recent, seed: ep.seed }, providers, deadline, log: (level, m) => log(userId, ep.id, "story", level, m),

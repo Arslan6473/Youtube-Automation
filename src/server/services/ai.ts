@@ -1,4 +1,5 @@
 import "server-only";
+import { orderForChannel } from "@/core/channels";
 import { AI_PRESETS, chatProvider, mockProvider, type AiProvider } from "../ai/providers";
 import type { AiProviderRow } from "../db/types";
 import { env } from "../env";
@@ -18,9 +19,9 @@ export async function buildProvider(row: Pick<AiProviderRow, "id" | "user_id" | 
 /** Gemini's main model is often "experiencing high demand" on the free tier. Its lighter model then takes over, with the same key. */
 const geminiBackup = (apiKey: string, label: string) => chatProvider({ label: `${label} (Flash-Lite backup)`, baseUrl: presetUrl("gemini"), model: AI_PRESETS.gemini.backupModel, apiKey, extra: AI_PRESETS.gemini.extra });
 
-/** Saved providers by priority. With none saved, keys in the server environment are used. */
-export async function providersFor(userId: string): Promise<{ providers: AiProvider[]; skipped: string[] }> {
-  const rows = must(await adminDb().from("ai_providers").select("*").eq("user_id", userId).eq("enabled", true).order("priority").order("created_at"));
+/** A channel's own switched-on providers by priority, then the shared ones. With none, keys in the server environment are used. */
+export async function providersFor(userId: string, channelId: string): Promise<{ providers: AiProvider[]; skipped: string[] }> {
+  const rows = orderForChannel(must(await adminDb().from("ai_providers").select("*").eq("user_id", userId)), channelId);
   const providers: AiProvider[] = [], skipped: string[] = [];
   for (const r of rows) try {
     providers.push(await buildProvider(r));
@@ -35,8 +36,14 @@ export async function providersFor(userId: string): Promise<{ providers: AiProvi
   return { providers, skipped };
 }
 
-/** Finds a Gemini key for text to speech: a saved provider first, then the environment. */
-export async function geminiKey(userId: string): Promise<string | null> {
-  for (const r of must(await adminDb().from("ai_providers").select("id").eq("user_id", userId).eq("kind", "gemini").eq("has_key", true))) { const k = await getSecret(userId, "ai_api_key", r.id); if (k) return k; }
+/**
+ * Finds a Gemini key for text to speech, in the same order as story writing: the channel's own keys, then the shared ones,
+ * then the environment. Switched-off providers still lend their key, last, as they did before channels.
+ * Without a channel (a voice test outside any episode) the shared keys come first, then any of the user's.
+ */
+export async function geminiKey(userId: string, channelId?: string | null): Promise<string | null> {
+  const rows = must(await adminDb().from("ai_providers").select("id, channel_id, enabled, priority, created_at").eq("user_id", userId).eq("kind", "gemini").eq("has_key", true));
+  const ordered = orderForChannel(rows, channelId ?? null, { keepDisabled: true }), tried = channelId ? ordered : [...ordered, ...rows.filter((r) => !ordered.includes(r))];
+  for (const r of tried) { const k = await getSecret(userId, "ai_api_key", r.id); if (k) return k; }
   return env.aiKey("gemini") ?? null;
 }

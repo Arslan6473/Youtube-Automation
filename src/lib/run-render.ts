@@ -5,7 +5,7 @@ import type { TtsProviderId } from "@/engine/audio/tts/types";
 import type { Progress } from "@/engine/pipeline";
 import { api } from "./api";
 
-export type RenderJob = { jobId: string; token: string; episodeId: string; title: string; seed: number; story: Story; cast: CastMember[]; ttsProvider: TtsProviderId; subtitles: boolean; levels: MixLevels; saved: Record<string, string> };
+export type RenderJob = { jobId: string; token: string; episodeId: string; channelId: string; title: string; seed: number; story: Story; cast: CastMember[]; ttsProvider: TtsProviderId; subtitles: boolean; levels: MixLevels; saved: Record<string, string> };
 export type RunProgress = { episodeId: string; title: string; stage: "audio" | "render" | "validation" | "upload"; fraction: number; note: string };
 
 /** PUT with upload progress, straight to storage through a signed URL. */
@@ -30,7 +30,7 @@ export async function runRenderJob(o: { episodeId?: string; onProgress?: (p: Run
   // The heartbeat renews the lease. A 409 means another renderer owns the job now, so stop immediately.
   const beat = setInterval(() => { send({ op: "progress", ...last }).then(() => { misses = 0; }, (e) => { if (e.status === 409 || ++misses > 8) stop.abort(); }); }, 6000);
   try {
-    const { produceEpisode } = await import("@/engine/pipeline"), r = await produceEpisode({ story: job.story, cast: job.cast, title: job.title, seed: job.seed, provider: job.ttsProvider, saved: job.saved, levels: job.levels, subtitles: job.subtitles, onProgress: tell, signal: stop.signal });
+    const { produceEpisode } = await import("@/engine/pipeline"), r = await produceEpisode({ story: job.story, cast: job.cast, title: job.title, seed: job.seed, provider: job.ttsProvider, channelId: job.channelId, saved: job.saved, levels: job.levels, subtitles: job.subtitles, onProgress: tell, signal: stop.signal });
     const urls = await send({ op: "upload-urls" }) as { video: string; thumbnail: string }, up = (f: number) => show({ episodeId: job.episodeId, title: job.title, stage: "upload", fraction: f, note: `Saving ${(r.blob.size / 1048576).toFixed(1)} MB` });
     up(0); await putFile(urls.thumbnail, r.thumbnail); await putFile(urls.video, r.blob, up);
     tell({ stage: "validation", fraction: 0.8, note: "Server is checking the stored file" }); clearInterval(beat);

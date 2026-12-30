@@ -17,6 +17,8 @@ export type VoiceTake = { pcm: Pcm; source: "saved" | "generated" };
 
 export type VoiceOptions = {
   story: Story; cast: CastMember[]; provider: TtsProviderId;
+  /** The episode's channel: a voice service that needs a key uses this channel's. */
+  channelId?: string;
   /** Signed URLs of takes to reuse (recordings and earlier synthesis), by beat id. */
   saved?: Record<string, string>;
   onProgress?: (p: Progress) => void; signal?: AbortSignal;
@@ -49,7 +51,7 @@ export async function prepareVoices(o: VoiceOptions): Promise<{ voices: Record<s
       }
       const member = o.cast.find((c) => c.slug === l.character);
       if (!member) throw new Error(`Character "${l.character}" no longer exists`);
-      voices[l.id] = { pcm: await speak(o.provider, { text: l.text, voice: member.voice, language: o.story.language, tempo }), source: "generated" };
+      voices[l.id] = { pcm: await speak(o.provider, { text: l.text, voice: member.voice, language: o.story.language, tempo, channelId: o.channelId }), source: "generated" };
       if (!voices[l.id]!.pcm.samples.length) throw new Error(`The voice provider returned silence for "${l.text}"`);
     }
   };

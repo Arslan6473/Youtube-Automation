@@ -100,7 +100,7 @@ The app treats the renderer as ready for 48 hours after each successful check-in
 
 Each channel in the app is one YouTube channel, with its own daily episode, settings and Google keys. Give each channel its own Google Cloud project. Each project has its own upload quota, and a problem with one project's keys does not stop the other channels.
 
-1. In the app, open the channel menu at the top of the sidebar and choose **Add channel**. Enter a name, pick the kind and choose **Create**. The app switches to the new channel. Every page now shows and changes this channel only; use the same menu to switch back.
+1. In the app, open the channel menu at the top of the sidebar and choose **Add channel**. Enter a name, pick the kind and choose **Create**. The app switches to the new channel. Every page now shows and changes this channel only; use the same menu to switch back. Every kind can be picked, but only **Comedy cartoons** makes episodes so far: a channel of another kind says "Daily videos start when this format is ready" until its format is built. You can change the kind later on **Automation Settings**.
 2. Sign in to [console.cloud.google.com](https://console.cloud.google.com) and create a new project for this channel. Use the Google account that owns the YouTube channel, or one that can manage it.
 3. In **APIs & Services > Library**, enable **YouTube Data API v3** in the new project.
 4. Open **Google Auth Platform** (the OAuth consent screen). Choose **External**, fill in the app name and your email address, and add the scopes `youtube.upload` and `youtube.readonly` under **Data access**.
@@ -110,6 +110,7 @@ Each channel in the app is one YouTube channel, with its own daily episode, sett
 8. Choose **Connect YouTube channel** and sign in with the channel's Google account. Google shows the same warning as in section 5; choose **Advanced**, then continue, and leave both permission boxes ticked. A YouTube channel can be connected to only one channel in the app.
 9. Approve one episode of this channel. It uploads as **private**. After it succeeds, you can turn on **Public publishing** for this channel. Each channel passes its own private test.
 10. Open **Automation Settings** and turn on **Make one episode every day** for this channel.
+11. Optional, so this channel spends its own free AI quota: with this channel picked in the sidebar, open **AI Providers**, keep **Use it for** on **This channel only**, paste a Gemini key made with this channel's Google account at [aistudio.google.com](https://aistudio.google.com/apikey), and choose **Add and test**. The channel writes its stories, and speaks with Gemini voices, using its own keys first and the keys shared by all channels after them.
 
 Each project gets its own quota: Google allows a new project about 100 uploads a day, reset at midnight Pacific time. The quota on the YouTube page counts this channel's uploads only. If you skip steps 2 to 7, the channel uses the shared keys from `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and shares their project's quota with every other channel that uses them.
 

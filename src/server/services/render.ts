@@ -23,7 +23,7 @@ export async function claimRender(actor: Actor, episodeId?: string) {
     const takes = await savedTakes(ep, story, cast), urls = await signedUrls(takes.map((t) => t.path));
     await log(ep.user_id, ep.id, "audio", "info", `Render started ${actor.kind === "worker" ? "on the cloud renderer" : "in the browser"} (attempt ${job.attempts} of ${job.max_attempts})`);
     return {
-      jobId: job.id, token: job.lease_token!, episodeId: ep.id, title: ep.metadata?.title ?? story.title, seed: ep.seed, story, cast, ttsProvider: s.tts_provider, subtitles: s.subtitles,
+      jobId: job.id, token: job.lease_token!, episodeId: ep.id, channelId: ep.channel_id, title: ep.metadata?.title ?? story.title, seed: ep.seed, story, cast, ttsProvider: s.tts_provider, subtitles: s.subtitles,
       levels: { voice: s.voice_volume, music: s.music_volume, sfx: s.sfx_volume }, saved: Object.fromEntries(takes.flatMap((t) => (urls[t.path] ? [[t.beat_id, urls[t.path]!]] : []))),
     };
   } catch (e) { await failJob(job, "render", (e as Error).message); throw new HttpError(409, (e as Error).message); }

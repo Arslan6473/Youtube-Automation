@@ -5,7 +5,7 @@ import type { Pcm } from "../pcm";
 export const TTS_PROVIDERS = ["kokoro", "gemini", "babble"] as const;
 export type TtsProviderId = (typeof TTS_PROVIDERS)[number];
 
-export type TtsRequest = { text: string; voice: VoiceProfile; language: Language; /** Extra tempo applied when an episode runs long. */ tempo: number };
+export type TtsRequest = { text: string; voice: VoiceProfile; language: Language; /** Extra tempo applied when an episode runs long. */ tempo: number; /** The episode's channel, so a server-side voice uses that channel's key. */ channelId?: string };
 export interface TtsProvider {
   id: TtsProviderId;
   label: string;

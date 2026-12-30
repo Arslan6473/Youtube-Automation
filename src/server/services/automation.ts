@@ -1,5 +1,5 @@
 import "server-only";
-import { BUILT_KINDS } from "@/core/channels";
+import { isBuilt as built, NOT_BUILT_NOTICE } from "@/core/channels";
 import { nextSlot } from "@/core/schedule";
 import type { Category } from "@/core/vocab";
 import { env } from "../env";
@@ -23,13 +23,13 @@ export async function runDaily(now = new Date(), budgetMs = 270_000, since = new
   ok(await db.rpc("sweep_stale_jobs", {}));
   // One story attempt per call keeps a call short; the caller repeats while `more` is true. Channels that waited longest go first.
   // `since` marks the start of the caller's run: a channel visited at or after it is done for this run, so repeated calls never revisit it.
-  const sinceMs = Date.parse(since), built = (k: string) => (BUILT_KINDS as readonly string[]).includes(k);
+  const sinceMs = Date.parse(since);
   const channels = must(await db.from("channels").select("*").eq("enabled", true).order("last_run_at", { nullsFirst: true })).filter((c) => !c.last_run_at || Date.parse(c.last_run_at) < sinceMs);
   for (const [i, s] of channels.entries()) {
     if (deadline - Date.now() < 60_000) { more = channels.slice(i).some((c) => built(c.kind)); break; } // the next call continues with whoever waited longest
     let result: string, attempted = false;
     try {
-      if (!built(s.kind)) result = `${s.name}: ${s.kind} videos are not available yet`;
+      if (!built(s.kind)) result = `${s.name}: ${NOT_BUILT_NOTICE}`; // not an error: nothing is logged and nothing is retried
       else {
         const slot = nextSlot(now, s.publish_time, s.timezone);
         let ep = await createEpisode(s.user_id, { channelId: s.id, category: s.category as Category | "mix", language: s.language, durationSec: s.duration_sec, characters: s.character_slugs, slot });

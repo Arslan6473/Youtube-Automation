@@ -77,6 +77,28 @@ describe("channels", () => {
   });
 });
 
+describe("per-channel AI providers", () => {
+  const channel = async (user: string) => (await db.query<{ id: string }>(`insert into channels (user_id, name, kind) values ('${user}','Extra','tech') returning id`)).rows[0]!.id;
+  const provider = (user: string, ch: string | null) => db.query<{ id: string }>(`insert into ai_providers (user_id, channel_id, kind, label, model) values ('${user}',${ch ? `'${ch}'` : "null"},'gemini','G','m') returning id`).then((r) => r.rows[0]!.id);
+  it("keeps providers made before the upgrade shared by every channel", async () => {
+    const old = await freshDb({ before: "20261230000000_channel_ai_keys.sql" });
+    await old.exec(`insert into ai_providers (user_id, kind, label, model) values ('${A}','gemini','G','m')`);
+    await old.migrate("20261230000000_channel_ai_keys.sql"); await old.migrate("20261230000000_channel_ai_keys.sql"); // safe to run twice
+    expect((await old.query("select channel_id from ai_providers")).rows).toEqual([{ channel_id: null }]);
+  });
+  it("lets a provider belong to its owner's channel, never another user's", async () => {
+    const mine = await channel(A), theirs = await channel(B);
+    await provider(A, null); await provider(A, mine);
+    await expect(provider(A, theirs)).rejects.toThrow(/ai_providers_channel_fkey/);
+    await expect(db.query(`update ai_providers set channel_id='${theirs}' where channel_id='${mine}'`)).rejects.toThrow(/ai_providers_channel_fkey/);
+  });
+  it("removes a channel's own providers with the channel and keeps the shared ones", async () => {
+    const ch = await channel(A), own = await provider(A, ch), shared = await provider(A, null);
+    await db.exec(`delete from channels where id='${ch}'`);
+    expect((await db.query<{ id: string }>("select id from ai_providers order by id")).rows.map((r) => r.id)).toEqual([shared]); expect(own).not.toBe(shared);
+  });
+});
+
 describe("duplicate prevention", () => {
   it("allows one scheduled episode per channel per day", async () => {
     await ep(A, ",'scheduled','2026-12-18'");

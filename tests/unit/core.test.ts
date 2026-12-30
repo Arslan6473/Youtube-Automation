@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickChannel } from "@/core/channels";
+import { BUILT_KINDS, isBuilt, orderForChannel, pickChannel } from "@/core/channels";
 import { characterInputSchema, PRESET_CHARACTERS } from "@/core/characters";
 import { MOCK_TEMPLATES } from "@/core/mock-stories";
 import { fullDescription, normalizeMetadata } from "@/core/metadata";
@@ -28,6 +28,18 @@ describe("channels", () => {
     expect(isMissingTable({ code: "42501", message: "permission denied for table channels" }, "channels")).toBe(false);
     expect(isMissingTable(null)).toBe(false); expect(isMissingTable(new Error("fetch failed"))).toBe(false);
   });
+  it("tries a channel's own AI providers first, then the shared ones, each by priority", () => {
+    const row = (id: string, channel_id: string | null, priority: number, enabled = true, created_at = "2026-12-30T00:00:00Z") => ({ id, channel_id, priority, enabled, created_at });
+    const rows = [row("shared-1", null, 10), row("other", "ch2", 1), row("own-2", "ch1", 30), row("shared-off", null, 5, false), row("own-1", "ch1", 40, true, "2026-12-29T00:00:00Z"), row("own-1b", "ch1", 30, true, "2026-12-31T00:00:00Z"), row("own-off", "ch1", 1, false), row("shared-2", null, 20)];
+    expect(orderForChannel(rows, "ch1").map((r) => r.id)).toEqual(["own-2", "own-1b", "own-1", "shared-1", "shared-2"]);
+    expect(orderForChannel(rows, "ch2").map((r) => r.id)).toEqual(["other", "shared-1", "shared-2"]);
+    expect(orderForChannel(rows, "ch3").map((r) => r.id)).toEqual(["shared-1", "shared-2"]);
+    expect(orderForChannel(rows, null).map((r) => r.id)).toEqual(["shared-1", "shared-2"]);
+    // The voice key may fall back to a switched-off provider, but only after every switched-on one.
+    expect(orderForChannel(rows, "ch1", { keepDisabled: true }).map((r) => r.id)).toEqual(["own-2", "own-1b", "own-1", "shared-1", "shared-2", "own-off", "shared-off"]);
+    expect(orderForChannel([], "ch1")).toEqual([]);
+  });
+  it("only comedy makes daily videos so far", () => { expect(BUILT_KINDS).toEqual(["comedy"]); expect(isBuilt("comedy")).toBe(true); for (const k of ["tech", "city", "trending", "nope"]) expect(isBuilt(k)).toBe(false); });
   it("picks the wanted channel, else the first", () => { const list = [{ id: "a" }, { id: "b" }]; expect(pickChannel(list, "b")!.id).toBe("b"); expect(pickChannel(list, "zz")!.id).toBe("a"); expect(pickChannel(list, undefined)!.id).toBe("a"); expect(pickChannel([], "a")).toBeNull(); });
 });
 

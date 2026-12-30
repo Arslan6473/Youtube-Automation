@@ -71,7 +71,7 @@ export async function startGoogle() {
   // Each OAuth client has its own secret. Codes and tokens are bound to the client that asked for them, and say which YouTube channel signed in.
   // `nextChannel` makes the next consent sign in as that channel, whatever the client's usual account is.
   const CLIENTS = { e2e: { secret: "e2e-google-secret", channel: "UC1" }, "client-2.apps.googleusercontent.com": { secret: "client-2-secret-value", channel: "UC2" } }, CHANNELS = { UC1: "Test Toons", UC2: "Tech Toons" };
-  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, seed: 0, nextChannel: null, access: new Map(), refresh: new Map() };
+  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, storyKeys: [], seed: 0, nextChannel: null, access: new Map(), refresh: new Map() };
   const grant = (client, channel) => { const n = client === "e2e" && channel === "UC1" ? null : randomBytes(4).toString("hex"), g = { client, channel, at: n ? `at-${n}` : "at", rt: n ? `rt-${n}-secret` : "rt-super-secret" }; s.access.set(g.at, g); s.refresh.set(g.rt, g); return g; };
   grant("e2e", "UC1");
   const server = await listen(P.google, async (req, res) => {
@@ -85,8 +85,10 @@ export async function startGoogle() {
     }
     if (u.pathname === "/revoke") return json(res, 200, {});
     if (u.pathname === "/v1beta/openai/chat/completions") {
-      if (req.headers.authorization !== "Bearer e2e-gemini-key") return json(res, 400, [{ error: { message: "API key not valid" } }]); s.chat++;
+      // The shared key, and a second key that only one channel owns. Each story request records which key wrote it.
+      const key = (req.headers.authorization ?? "").replace(/^Bearer /, ""); if (!["e2e-gemini-key", "e2e-channel-key"].includes(key)) return json(res, 400, [{ error: { message: "API key not valid" } }]); s.chat++;
       const msg = JSON.parse(body).messages; if (!msg[0].content.includes("direct 2D cartoon")) return json(res, 200, { choices: [{ message: { content: '{"ok":true}' } }] });
+      s.storyKeys.push(key);
       if (s.brokenDrafts-- > 0) return json(res, 200, { choices: [{ message: { content: '{"title":"Half a story"}' } }] });
       const ask = msg.find((m) => m.role === "user").content, cast = PRESET_CHARACTERS.filter((c) => ask.includes(`- ${c.slug} `)), category = /category value "(\w+)"/.exec(ask)[1], n = s.seed++ % MOCK_TEMPLATES.length;
       const story = { ...MOCK_TEMPLATES[n]([cast[0], cast[1]], {}), category, language: "en", durationSec: 40, characters: [cast[0].slug, cast[1].slug] }; void mockStory;

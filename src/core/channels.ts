@@ -4,6 +4,20 @@ export const CHANNEL_KIND_LABELS: Record<ChannelKind, string> = { comedy: "Comed
 /** Kinds whose daily story writer exists. The others can be set up but do not produce episodes yet. */
 export const BUILT_KINDS: readonly ChannelKind[] = ["comedy"];
 export const MAX_CHANNELS = 6;
+/** Shown for a channel whose kind has no story writer yet. */
+export const NOT_BUILT_NOTICE = "Daily videos start when this format is ready";
+export const isBuilt = (kind: string) => (BUILT_KINDS as readonly string[]).includes(kind);
+
+type Ranked = { channel_id: string | null; enabled: boolean; priority: number; created_at: string };
+/**
+ * The AI providers a channel uses, in the order they are tried: the channel's own first, then the ones shared by every
+ * channel, each by priority. Other channels' providers are left out, and so are switched-off ones unless `keepDisabled`
+ * (then they come last). A null channel gets only the shared ones.
+ */
+export function orderForChannel<T extends Ranked>(rows: T[], channelId: string | null, o: { keepDisabled?: boolean } = {}): T[] {
+  const rank = (r: T) => (r.enabled ? 0 : 2) + (r.channel_id === null ? 1 : 0);
+  return rows.filter((r) => (r.channel_id === null || r.channel_id === channelId) && (r.enabled || o.keepDisabled)).sort((a, b) => rank(a) - rank(b) || a.priority - b.priority || a.created_at.localeCompare(b.created_at));
+}
 
 /** The wanted channel when it is in the list (so another user's or a deleted id is ignored), else the first, else null. */
 export function pickChannel<T extends { id: string }>(list: T[], wanted: string | undefined): T | null { return list.find((c) => c.id === wanted) ?? list[0] ?? null; }
