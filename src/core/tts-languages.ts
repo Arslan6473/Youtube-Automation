@@ -34,3 +34,40 @@ export function speechStyle(language: Language, text: string): string {
   if (language === "hi") return /[\u0600-\u06FF]/.test(text) ? "lively conversational Hindi (Hindi, hi-IN), reading these Urdu-script words aloud as they sound" : "lively conversational Hindi";
   return language === "hinglish" ? "casual Hindi/Urdu written in Roman letters" : "a lively cartoon comedy tone";
 }
+
+/**
+ * Why Gemini did not return speech. Only `refused` and `no_audio` say anything about the language, so only they send an
+ * Urdu line to Hindi; `unavailable` is retried; `auth`, `quota` and `config` would fail the same way in any language.
+ */
+export const TTS_FAILURES = ["auth", "quota", "config", "refused", "no_audio", "unavailable"] as const;
+export type TtsFailure = (typeof TTS_FAILURES)[number];
+export const TTS_FAILURE_STATUS: Record<TtsFailure, number> = { auth: 403, quota: 429, config: 502, refused: 422, no_audio: 502, unavailable: 503 };
+
+/** Classifies a Gemini error reply. `status` 0 means the request never got an answer (network error or timeout). */
+export function classifyGeminiFailure(status: number, message: string): TtsFailure {
+  if (status === 401 || status === 403 || /api[ _-]?key|permission|unauthori[sz]ed|unauthenticated/i.test(message)) return "auth";
+  if (status === 429 || /quota|rate.?limit|resource.?exhausted/i.test(message)) return "quota";
+  if (status === 404) return "config";
+  if (status === 0 || status === 408 || status >= 500) return "unavailable";
+  return "refused";
+}
+
+/** What the owner reads for each failure. */
+export function geminiFailureMessage(reason: TtsFailure, detail: string): string {
+  const d = detail.slice(0, 300);
+  switch (reason) {
+    case "auth": return `Gemini TTS: the Gemini key was refused (${d}). Check it on the AI Providers page.`;
+    case "quota": return "Gemini TTS: the free-tier limit was reached. Try later or switch the voice provider.";
+    case "config": return `Gemini TTS: the voice model was not found (${d}). Check GEMINI_TTS_MODEL.`;
+    case "unavailable": return `Gemini TTS is unavailable right now (${d}).`;
+    case "no_audio": return "Gemini TTS returned no audio";
+    case "refused": return `Gemini TTS refused this line (${d})`;
+  }
+}
+
+/**
+ * A saved take records its voice provider in audio_assets.provider. When the take was spoken in another language than
+ * the episode's (Hindi for an Urdu line), that language follows a colon: "gemini:hi". No schema change is needed.
+ */
+export const takeProvider = (provider: string, spokenAs?: Language | null) => (spokenAs ? `${provider}:${spokenAs}` : provider);
+export const takeSpokenAs = (provider: string | null | undefined): Language | null => (provider?.split(":")[1] as Language | undefined) ?? null;

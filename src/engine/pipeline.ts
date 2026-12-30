@@ -37,13 +37,13 @@ export async function prepareVoices(o: VoiceOptions): Promise<{ voices: Record<s
   if (!provider.languages.includes(o.story.language)) throw new Error(`${provider.label} cannot speak this episode's language. Choose another voice provider or record the lines.`);
   const lines = o.story.scenes.flatMap((s, si) => s.beats.flatMap((b, bi) => (b.text ? [{ id: beatId(si, bi), text: b.text, character: b.character }] : [])));
   const say = (fraction: number, note: string) => o.onProgress?.({ stage: "audio", fraction, note });
-  const voices: Record<string, VoiceTake> = {};
+  const voices: Record<string, VoiceTake> = {}, session = new Map<string, unknown>();
   const run = async (tempo: number) => {
     let i = 0;
     for (const l of lines) {
       if (o.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
       say(i++ / lines.length, `Voicing line ${i} of ${lines.length}`);
-      if (voices[l.id]?.source === "saved") continue;
+      if (voices[l.id]?.source === "saved") continue; // a saved take keeps its own timing and is never voiced again
       const url = o.saved?.[l.id];
       if (url && tempo === 1) {
         const res = await fetch(url);
@@ -53,7 +53,7 @@ export async function prepareVoices(o: VoiceOptions): Promise<{ voices: Record<s
       }
       const member = o.cast.find((c) => c.slug === l.character);
       if (!member) throw new Error(`Character "${l.character}" no longer exists`);
-      const pcm = await speak(o.provider, { text: l.text, voice: member.voice, language: o.story.language, tempo, channelId: o.channelId });
+      const pcm = await speak(o.provider, { text: l.text, voice: member.voice, language: o.story.language, tempo, channelId: o.channelId, session });
       voices[l.id] = { pcm, source: "generated", language: pcm.spokenAs ?? o.story.language };
       if (!voices[l.id]!.pcm.samples.length) throw new Error(`The voice provider returned silence for "${l.text}"`);
     }

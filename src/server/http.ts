@@ -5,7 +5,8 @@ import { bearerMatches } from "./crypto";
 import { env } from "./env";
 import { adminDb, must, userDb } from "./supabase";
 
-export class HttpError extends Error { constructor(public status: number, message: string) { super(message); this.name = "HttpError"; } }
+/** `extra` adds machine-readable fields to the JSON error body, such as a reason the browser acts on. */
+export class HttpError extends Error { constructor(public status: number, message: string, public extra?: Record<string, string>) { super(message); this.name = "HttpError"; } }
 export type Actor = { kind: "user"; userId: string; email: string } | { kind: "worker" };
 
 export const isAllowedEmail = (email: string | undefined) => { const list = env.allowedEmails(); return list.length === 0 || (!!email && list.includes(email.toLowerCase())); };
@@ -58,7 +59,7 @@ export function route<S extends z.ZodType | undefined = undefined, P = Record<st
 }
 
 export function errorResponse(e: unknown, req: NextRequest): Response {
-  if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
+  if (e instanceof HttpError) return NextResponse.json({ ...e.extra, error: e.message }, { status: e.status });
   if ((e as Error)?.name === "ConfigError") { console.error(`[config] ${(e as Error).message}`); return NextResponse.json({ error: (e as Error).message }, { status: 500 }); }
   console.error(`[api] ${req.method} ${new URL(req.url).pathname}`, e);
   return NextResponse.json({ error: env.isProduction() ? "Something went wrong on the server. The details are in the server log." : String((e as Error)?.message ?? e) }, { status: 500 });
