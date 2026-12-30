@@ -8,7 +8,7 @@ import { geminiKey } from "@/server/services/ai";
 import { getChannel } from "@/server/services/common";
 import { adminDb, must } from "@/server/supabase";
 
-export const maxDuration = 60;
+export const maxDuration = 120; // a batch of one character's lines can take Gemini over a minute
 /** `channelId` picks whose Gemini key speaks: that channel's own, then the shared ones. */
 /** Either one `text`, or several `lines` of one character, read in one request with long pauses so they can be cut apart again. */
 const line = z.string().min(1).max(200);
@@ -19,7 +19,7 @@ export const POST = route({ allow: ["user", "worker"], body, rate: [120, 600] },
   if (!key) throw new HttpError(409, b.language === "ur" ? URDU_NEEDS_GEMINI_KEY : "Gemini TTS needs a Gemini API key. Add one on the AI Providers page.", { reason: "no_key" });
   const words = b.lines ?? [b.text!], style = speechStyle(b.language, words.join(" "));
   const fail = (reason: TtsFailure, detail: string) => new HttpError(TTS_FAILURE_STATUS[reason], geminiFailureMessage(reason, detail), { reason });
-  const res = await fetch(`${env.googleApi() ?? "https://generativelanguage.googleapis.com"}/v1beta/interactions`, { method: "POST", signal: AbortSignal.timeout(50_000), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts", input: [{ type: "user_input", content: [{ type: "text", text: speechPrompt(style, words) }] }], response_format: { type: "audio" }, generation_config: { speech_config: [{ voice: b.voice }] } }) }).catch((e: Error) => { throw fail("unavailable", e.name === "TimeoutError" ? "no answer within 50 seconds" : e.message); });
+  const res = await fetch(`${env.googleApi() ?? "https://generativelanguage.googleapis.com"}/v1beta/interactions`, { method: "POST", signal: AbortSignal.timeout(100_000), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts", input: [{ type: "user_input", content: [{ type: "text", text: speechPrompt(style, words) }] }], response_format: { type: "audio" }, generation_config: { speech_config: [{ voice: b.voice }] } }) }).catch((e: Error) => { throw fail("unavailable", e.name === "TimeoutError" ? "no answer within 100 seconds" : e.message); });
   const raw = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = String(raw?.error?.message ?? raw?.[0]?.error?.message ?? res.status), reason = classifyGeminiFailure(res.status, detail), e = fail(reason, detail), wait = retryAfter(raw, res.headers.get("retry-after"));

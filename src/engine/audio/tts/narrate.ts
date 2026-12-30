@@ -14,6 +14,6 @@ export function splitSentences(script: string): string[] {
 export async function narrate(script: string, voiceLines: (sentences: string[]) => Promise<Pcm>): Promise<{ sentence: string; pcm: Pcm }[] | null> {
   const sentences = splitSentences(script);
   if (!sentences.length) return [];
-  const parts = splitOnSilences(await voiceLines(sentences), sentences);
-  return parts && sentences.map((sentence, i) => ({ sentence, pcm: parts[i]! }));
+  const cut = splitOnSilences(await voiceLines(sentences), sentences);
+  return cut && sentences.map((sentence, i) => ({ sentence, pcm: cut.parts[i]! }));
 }

@@ -39,16 +39,22 @@ export function speechStyle(language: Language, text: string): string {
  * Why Gemini did not return speech. Only `refused` and `no_audio` say anything about the language, so only they send an
  * Urdu line to Hindi; `unavailable` is retried; `auth`, `quota` and `config` would fail the same way in any language.
  */
+/** Shown when the renderer stops voicing because Gemini's free daily limit ran out; the episode waits for the next run. */
+export const QUOTA_USED_UP = "Gemini's free voice limit is used up for today; it will try again on the next run.";
+
 export const TTS_FAILURES = ["auth", "quota", "config", "refused", "no_audio", "unavailable"] as const;
 export type TtsFailure = (typeof TTS_FAILURES)[number];
 export const TTS_FAILURE_STATUS: Record<TtsFailure, number> = { auth: 403, quota: 429, config: 502, refused: 422, no_audio: 502, unavailable: 503 };
 
 /** Classifies a Gemini error reply. `status` 0 means the request never got an answer (network error or timeout). */
 export function classifyGeminiFailure(status: number, message: string): TtsFailure {
-  if (status === 401 || status === 403 || /api[ _-]?key|permission|unauthori[sz]ed|unauthenticated/i.test(message)) return "auth";
-  if (status === 429 || /quota|rate.?limit|resource.?exhausted/i.test(message)) return "quota";
-  if (status === 404) return "config";
+  // The status decides first; the message only tells apart the kinds of 400.
+  if (status === 429) return "quota";
   if (status === 0 || status === 408 || status >= 500) return "unavailable";
+  if (status === 401 || status === 403) return "auth";
+  if (status === 404) return "config";
+  if (/api[ _-]?key|permission|unauthori[sz]ed|unauthenticated/i.test(message)) return "auth";
+  if (/quota|rate.?limit|resource.?exhausted/i.test(message)) return "quota";
   return "refused";
 }
 

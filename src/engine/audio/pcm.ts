@@ -2,8 +2,9 @@ import type { Language } from "@/core/vocab";
 /**
  * Mono PCM passed between voice providers and the mixer.
  * `spokenAs` is set when a voice spoke another language than asked, such as Hindi for an Urdu line.
+ * `unsure` marks a line cut from a batch with a small margin: fine for this render, but not kept as a saved take.
  */
-export type Pcm = { samples: Float32Array; sampleRate: number; spokenAs?: Language };
+export type Pcm = { samples: Float32Array; sampleRate: number; spokenAs?: Language; unsure?: boolean };
 
 export const durationOf = (p: Pcm) => p.samples.length / p.sampleRate;
 
@@ -25,6 +26,9 @@ export function normalize(p: Pcm, target = 0.85): Pcm {
   if (peak < 1e-4) return p;
   return { samples: p.samples.map((v) => (v * target) / peak), sampleRate: p.sampleRate };
 }
+
+/** How much a finished take is sped up for an episode `tempo` (Gemini voices and saved takes): a gentle share of it. */
+export const tempoRatio = (tempo: number) => 1 + (tempo - 1) * 0.6;
 
 /** Resamples so playback at the original rate sounds `ratio` times higher. Duration shrinks by the same ratio. */
 export function repitch(p: Pcm, ratio: number): Pcm {

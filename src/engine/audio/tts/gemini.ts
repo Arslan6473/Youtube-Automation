@@ -1,19 +1,30 @@
-import { ttsLanguages } from "@/core/tts-languages";
+import { QUOTA_USED_UP, ttsLanguages } from "@/core/tts-languages";
 import type { Language } from "@/core/vocab";
 import type { VoiceProfile } from "@/core/characters";
 import { apiFetch } from "@/lib/api";
-import { decodeAudio, repitch, type Pcm } from "../pcm";
+import { estimateSpeechSec } from "@/core/story";
+import { decodeAudio, repitch, tempoRatio, type Pcm } from "../pcm";
 import { splitOnSilences } from "../split";
 import { TtsError, type TtsProvider } from "./types";
 import { withHindiFallback } from "./urdu";
 
-type Take = { pcm: Pcm; spoken: Language };
+type Take = { pcm: Pcm; spoken: Language; unsure?: boolean };
+/** A batch stays well inside the route's time limit: at most this many lines and seconds of expected speech. */
+export const BATCH = { lines: 6, seconds: 25 };
+/** Splits one character's lines into batches no bigger than `BATCH`, in order. */
+export function batchesOf(texts: string[]): string[][] {
+  const out: string[][] = []; let cur: string[] = [], sec = 0;
+  for (const t of texts) { const d = estimateSpeechSec(t); if (cur.length && (cur.length >= BATCH.lines || sec + d > BATCH.seconds)) { out.push(cur); cur = []; sec = 0; } cur.push(t); sec += d; }
+  if (cur.length) out.push(cur); return out;
+}
+/** Failures that per-line requests would hit too, so they stop the render instead of falling back. */
+const HARD = new Set(["quota", "auth", "config", "no_key"]);
 /** Lines that had to be read as Hindi, so a later render of the same line (a retry) does not ask for Urdu again. */
 const hindiLines = new Set<string>();
 const rememberHindi = (key: string) => { if (hindiLines.size >= 500) hindiLines.delete(hindiLines.values().next().value!); hindiLines.add(key); };
 const keyOf = (channelId: string | undefined, voice: VoiceProfile, language: Language, text: string) => JSON.stringify([channelId ?? "", voice.geminiVoice, language, text]);
 
-export const QUOTA_USED_UP = "Gemini's free voice limit is used up for today; it will try again on the next run.";
+export { QUOTA_USED_UP };
 /**
  * Gemini's free tier allows about 3 voice requests a minute, so requests from this page are spaced `ms` apart.
  * A quota reply is waited out once (when Gemini says for how long, up to a minute), then the render stops as retryable.
@@ -46,13 +57,18 @@ export const geminiProvider: TtsProvider = {
    * for `synthesize` to find in the session. When the cut is uncertain nothing is stored and the lines are voiced one by one.
    */
   async prefetch({ texts, voice, language, channelId, session }) {
-    const todo = texts.filter((t) => !session.has(keyOf(channelId, voice, language, t)));
-    if (todo.length < 2) return;
-    const keys = todo.map((t) => keyOf(channelId, voice, language, t));
-    const { result, language: spoken } = await withHindiFallback(language, (l) => ask({ lines: todo, voice: voice.geminiVoice, language: l, channelId }), { hindiFirst: keys.every((k) => hindiLines.has(k)) });
-    const parts = splitOnSilences(await decodeAudio(result), todo);
-    if (!parts) return;
-    parts.forEach((pcm, i) => { session.set(keys[i]!, { pcm, spoken } satisfies Take); if (spoken !== language) rememberHindi(keys[i]!); });
+    for (const todo of batchesOf([...new Set(texts)].filter((t) => !session.has(keyOf(channelId, voice, language, t))))) {
+      if (todo.length < 2) continue;
+      const keys = todo.map((t) => keyOf(channelId, voice, language, t));
+      let got: { result: ArrayBuffer; language: Language };
+      try { got = await withHindiFallback(language, (l) => ask({ lines: todo, voice: voice.geminiVoice, language: l, channelId }), { hindiFirst: keys.every((k) => hindiLines.has(k)) }); } catch (e) {
+        if ((e as Error).name === "AbortError" || HARD.has((e as TtsError).reason ?? "") || [401, 403, 404, 409].includes((e as TtsError).status ?? 0)) throw e;
+        continue; // the batch failed for another reason (too long, refused in both languages): these lines are voiced one by one
+      }
+      const cut = splitOnSilences(await decodeAudio(got.result), todo);
+      if (!cut) continue;
+      cut.parts.forEach((pcm, i) => { session.set(keys[i]!, { pcm, spoken: got.language, unsure: !cut.sure } satisfies Take); if (got.language !== language) rememberHindi(keys[i]!); });
+    }
   },
   async synthesize({ text, voice, language, tempo, channelId, session }) {
     const key = keyOf(channelId, voice, language, text);
@@ -64,7 +80,7 @@ export const geminiProvider: TtsProvider = {
       if (spoken !== language) rememberHindi(key);
       session?.set(key, take);
     }
-    const pcm = repitch(take.pcm, 1 + (tempo - 1) * 0.6);
-    return take.spoken === language ? pcm : { ...pcm, spokenAs: take.spoken };
+    const pcm = repitch(take.pcm, tempoRatio(tempo));
+    return { ...pcm, ...(take.spoken !== language ? { spokenAs: take.spoken } : {}), ...(take.unsure ? { unsure: true } : {}) };
   },
 };

@@ -10,8 +10,8 @@ const pcm = (samples: Float32Array) => ({ samples, sampleRate: 24000 });
 
 describe("splitting a batch on silences", () => {
   it("cuts a recording with long pauses into exactly one piece per line, in order", () => {
-    const parts = splitOnSilences(pcm(speechWithGaps(LINES)), LINES)!;
-    expect(parts).toHaveLength(3);
+    const { parts, sure } = splitOnSilences(pcm(speechWithGaps(LINES)), LINES)!;
+    expect(parts).toHaveLength(3); expect(sure).toBe(true);
     parts.forEach((p, i) => expect(Math.abs(durationOf(p) - estimateSpeechSec(LINES[i]!))).toBeLessThan(0.15));
   });
   it("gives up when there are fewer pauses than lines", () => {
@@ -21,12 +21,26 @@ describe("splitting a batch on silences", () => {
     // The third line is read with a 0.7 s pause in its middle; the pauses between lines are 0.8 s.
     const recording = speechWithGaps([LINES[0]!, LINES[1]!, "میرے ہاتھ میں جادو ہے۔", "پودے میری عزت کرتے ہیں۔"], [0.8, 0.8, 0.7]);
     expect(splitOnSilences(pcm(recording), LINES)).toBeNull();
-    expect(splitOnSilences(pcm(speechWithGaps([LINES[0]!, LINES[1]!, "میرے ہاتھ میں جادو ہے۔", "پودے میری عزت کرتے ہیں۔"], [1.5, 1.5, 0.3])), LINES)).toHaveLength(3); // a short pause inside a line is fine
+    expect(splitOnSilences(pcm(speechWithGaps([LINES[0]!, LINES[1]!, "میرے ہاتھ میں جادو ہے۔", "پودے میری عزت کرتے ہیں۔"], [1.5, 1.5, 0.3])), LINES)?.parts).toHaveLength(3); // a short pause inside a line is fine
   });
   it("gives up when a piece is far from its expected length", () => {
     expect(splitOnSilences(pcm(speechWithGaps(["ایک", "دو"])), ["ایک", "یہ ایک بہت ہی لمبا جملہ ہے جس میں بہت سارے الفاظ ہیں اور اور بھی"])).toBeNull();
   });
-  it("one line is just trimmed", () => { expect(splitOnSilences(pcm(speechWithGaps([LINES[0]!])), [LINES[0]!])).toHaveLength(1); });
+  it("one line is just trimmed", () => { expect(splitOnSilences(pcm(speechWithGaps([LINES[0]!])), [LINES[0]!])?.parts).toHaveLength(1); });
+  it("gives up on a shifted cut: the right number of pauses, but in the wrong places", () => {
+    // The model read the lines as [long, short, short] while the texts are [short, short, long]: every cut is confident
+    // but wrong. The share of the recording each piece takes no longer matches its share of the letters.
+    const shortA = "ہاں۔", shortB = "نہیں۔", long = "میرے ہاتھ میں جادو ہے، پودے میری عزت کرتے ہیں اور ہر صبح مجھے سلام کرتے ہیں۔";
+    expect(splitOnSilences(pcm(speechWithGaps([long, shortA, shortB])), [shortA, shortB, long])).toBeNull();
+    // A line said with a pause in its middle while two others ran together: still n-1 gaps, wrong pieces.
+    const a = "پورا ایک سال ہو گیا ہے۔", b = "کوئی میرے پودے کے پاس سانس نہ لے۔", c = "پودے میری عزت کرتے ہیں۔";
+    expect(splitOnSilences(pcm(speechWithGaps([`${a} ${b}`, "پودے میری", "عزت کرتے ہیں۔"])), [a, b, c])).toBeNull();
+  });
+  it("marks a cut with a small margin as not sure, so its pieces are used but not kept", () => {
+    // The pause inside the third line (0.55 s) is over half as long as the pauses between lines (0.9 s).
+    const cut = splitOnSilences(pcm(speechWithGaps([LINES[0]!, LINES[1]!, "میرے ہاتھ میں جادو ہے۔", "پودے میری عزت کرتے ہیں۔"], [0.9, 0.9, 0.55])), LINES);
+    expect(cut?.parts).toHaveLength(3); expect(cut?.sure).toBe(false);
+  });
 });
 
 describe("narrator mode", () => {

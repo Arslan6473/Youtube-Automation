@@ -109,6 +109,8 @@ describe("Gemini failure reasons", () => {
     expect(classifyGeminiFailure(404, "models/x is not found")).toBe("config");
     expect(classifyGeminiFailure(400, "Unsupported language")).toBe("refused");
     for (const st of [0, 408, 500, 503]) expect(classifyGeminiFailure(st, "x")).toBe("unavailable");
+    // The status decides before the text: a quota or outage reply that mentions the key or permission is not a key problem.
+    expect(classifyGeminiFailure(429, "Quota exceeded for this API key")).toBe("quota"); expect(classifyGeminiFailure(503, "The service is unavailable for this API key; permission check skipped")).toBe("unavailable");
     expect(TTS_FAILURE_STATUS.auth).toBe(403); expect(geminiFailureMessage("auth", "API key not valid")).toMatch(/AI Providers/);
   });
   it("saves the language of a Hindi take with its provider", () => {
