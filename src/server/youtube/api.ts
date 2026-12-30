@@ -26,7 +26,7 @@ export async function myChannel(c: YtClient): Promise<{ id: string; title: strin
   return { id: ch.id, title: ch.snippet.title, thumbnail: ch.snippet.thumbnails?.default?.url ?? null };
 }
 
-export type UploadSpec = { metadata: VideoMetadata; privacy: "private" | "unlisted" | "public"; publishAt: string | null; madeForKids: boolean; language: string; sizeBytes: number };
+export type UploadSpec = { metadata: VideoMetadata; privacy: "private" | "unlisted" | "public"; publishAt: string | null; madeForKids: boolean; language: string; sizeBytes: number; tech?: boolean };
 
 /** A future public video is uploaded as private with `publishAt`; YouTube releases it at that exact time.
  * `containsSyntheticMedia` is YouTube's "altered or synthetic content" question. It covers realistic content that could
@@ -35,7 +35,7 @@ export type UploadSpec = { metadata: VideoMetadata; privacy: "private" | "unlist
 export function videoBody(s: UploadSpec, now = Date.now()) {
   const scheduled = s.privacy === "public" && s.publishAt && Date.parse(s.publishAt) > now + 5 * 60_000;
   return {
-    snippet: { title: s.metadata.title, description: fullDescription(s.metadata), tags: s.metadata.tags, categoryId: "23", defaultLanguage: "en", defaultAudioLanguage: s.language === "en" || s.language === "ur" ? s.language : "hi" },
+    snippet: { title: s.metadata.title, description: fullDescription(s.metadata), tags: s.metadata.tags, categoryId: s.tech ? "28" : "23", defaultLanguage: "en", defaultAudioLanguage: s.language === "en" || s.language === "ur" ? s.language : "hi" },
     status: { privacyStatus: scheduled ? "private" : s.privacy, ...(scheduled ? { publishAt: new Date(s.publishAt!).toISOString() } : {}), selfDeclaredMadeForKids: s.madeForKids, containsSyntheticMedia: false, embeddable: true, license: "youtube" },
   };
 }

@@ -65,7 +65,7 @@ export async function generateStory(userId: string, episodeId: string, deadline?
     // An Urdu episode that could never be voiced fails now, before it spends the writer's quota.
     const voice = await voiceCheck(userId, ep.channel_id, ep.language, channel.tts_provider); if (voice) throw new Error(voice);
     jobId = must(await db.from("generation_jobs").insert({ user_id: userId, episode_id: ep.id, kind: "story", status: "running", stage, runner: "server", attempts: 1, max_attempts: 1, lease_until: new Date(Date.now() + 310_000).toISOString() }).select("id").single()).id;
-    const recent = must(await db.from("episodes").select("title, summary").eq("user_id", userId).neq("id", ep.id).not("title", "is", null).order("created_at", { ascending: false }).limit(120)).map((e) => ({ title: e.title!, summary: e.summary ?? "" }));
+    const recent = must(await db.from("episodes").select("title, summary").eq("user_id", userId).eq("channel_id", ep.channel_id).neq("id", ep.id).not("title", "is", null).order("created_at", { ascending: false }).limit(120)).map((e) => ({ title: e.title!, summary: e.summary ?? "" }));
     const { providers, skipped } = await providersFor(userId, ep.channel_id);
     for (const s of skipped) await log(userId, ep.id, "story", "warn", s);
     const common = { language: ep.language, durationSec: ep.duration_sec, premise: ep.premise ?? undefined, recent, seed: ep.seed };

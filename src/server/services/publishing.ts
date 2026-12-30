@@ -1,3 +1,4 @@
+import { isTechTopic } from "@/core/vocab";
 import "server-only";
 import { readOrAdopt } from "@/core/channels";
 import { metadataFromStory } from "@/core/metadata";
@@ -106,7 +107,7 @@ export async function publishStep(jobId: string, userId?: string): Promise<Publi
     }
     if (!session) {
       total = await remoteSize(url); if (!total) throw new YoutubeError("The video could not be read from storage", "retry");
-      session = await startUpload(yt, { metadata, privacy: job.privacy, publishAt: job.publish_at, madeForKids: channel.made_for_kids, language: ep.language, sizeBytes: total });
+      session = await startUpload(yt, { metadata, privacy: job.privacy, publishAt: job.publish_at, madeForKids: channel.made_for_kids, language: ep.language, sizeBytes: total, tech: isTechTopic(ep.story?.category ?? ep.category) });
       await putSecret(job.user_id, "upload_session", session, job.id); await save({ bytes_total: total, bytes_sent: 0 }); job.bytes_total = total; next = 0;
     }
     const end = Math.min(total, next + CHUNK) - 1, part = await fetch(url, { headers: { range: `bytes=${next}-${end}` }, cache: "no-store" }); if (part.status !== 206) throw new YoutubeError("The video could not be read from storage", "retry");

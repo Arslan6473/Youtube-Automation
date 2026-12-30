@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { readOrAdopt } from "@/core/channels";
 import { bearerMatches, decrypt, encrypt, isValidKey, signState, verifyState } from "@/server/crypto";
+import { isTechTopic, TECH_TOPICS } from "@/core/vocab";
 import { findRecentUpload, nextQuotaReset, sendChunk, startUpload, uploadStatus, videoBody, CHUNK, type UploadSpec, type YoutubeError, type YtClient } from "@/server/youtube/api";
 import { consentUrl, exchangeCode, refreshAccessToken, SCOPES, type GoogleConfig } from "@/server/youtube/oauth";
 
@@ -54,6 +55,7 @@ describe("YouTube upload protocol", () => {
   const calls: { url: string; init: RequestInit }[] = [], yt = (...r: Response[]): YtClient => ({ accessToken: "at", fetcher: async (url, init) => { calls.push({ url: String(url), init: init! }); return r.shift()!; } });
   const spec = (o: Partial<UploadSpec> = {}): UploadSpec => ({ metadata: { title: "T", description: "D", tags: [], hashtags: ["#Shorts"] }, privacy: "private", publishAt: null, madeForKids: false, language: "en", sizeBytes: 10, ...o });
   it("tells YouTube a cartoon is not realistic synthetic media", () => expect(videoBody({ metadata: { title: "t", description: "d", tags: [], hashtags: [] }, privacy: "private", publishAt: null, madeForKids: false, language: "en", sizeBytes: 1 }).status.containsSyntheticMedia).toBe(false));
+  it("files tech topics under Science & Technology and comedy under Comedy", () => { expect(videoBody(spec({ tech: isTechTopic(TECH_TOPICS[0]) })).snippet.categoryId).toBe("28"); expect(videoBody(spec({ tech: isTechTopic("friends") })).snippet.categoryId).toBe("23"); expect(videoBody(spec()).snippet.categoryId).toBe("23"); });
   it("uploads future public videos as private with a release time", () => { const at = "2026-12-20T13:00:00.000Z", now = Date.parse("2026-12-17T00:00:00Z"); expect(videoBody(spec({ privacy: "public", publishAt: at }), now).status).toMatchObject({ privacyStatus: "private", publishAt: at }); expect(videoBody(spec({ privacy: "private", publishAt: at }), now).status).not.toHaveProperty("publishAt"); expect(videoBody(spec({ privacy: "public", publishAt: at }), Date.parse("2026-12-21")).status).toMatchObject({ privacyStatus: "public" }); });
   it("uses a legal chunk size and correct ranges", async () => { expect(CHUNK % 262144).toBe(0); expect(await sendChunk(yt(reply(308, null, { range: "bytes=0-99" })), "https://s", new ArrayBuffer(50), 50, 400)).toEqual({ done: false, next: 100 }); expect((calls.at(-1)!.init.headers as Record<string, string>)["content-range"]).toBe("bytes 50-99/400"); });
   it("resumes from YouTube's own count, or finds it already finished", async () => { expect(await uploadStatus(yt(reply(308)), "https://s", 400)).toEqual({ done: false, next: 0 }); expect(await uploadStatus(yt(reply(200, { id: "v" })), "https://s", 400)).toEqual({ done: true, video: { id: "v" } }); });
