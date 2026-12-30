@@ -9,7 +9,8 @@ const clip = (s: string, n: number) => {
   const cut = chars.slice(0, n - 1).join("");
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), n / 2)).trimEnd()}…`;
 };
-const hashtag = (h: string) => "#" + h.replace(/^#+/, "").replace(/[^\p{L}\p{N}\p{M}_]/gu, "");
+// Marks (\p{M}) and the zero-width non-joiner keep Urdu and Hindi spellings intact.
+const hashtag = (h: string) => "#" + h.replace(/^#+/, "").replace(/[^\p{L}\p{N}\p{M}\u200C_]/gu, "");
 
 /** Enforces YouTube's documented limits: title 100 chars, description 5000 bytes, tags 500 chars in total. */
 export function normalizeMetadata(m: VideoMetadata): VideoMetadata {
