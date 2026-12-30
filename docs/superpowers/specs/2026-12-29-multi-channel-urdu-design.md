@@ -83,9 +83,17 @@ Chosen: 1. The owner wants them run together, and copies multiply the weekly upk
 - **City:** a new photo-story renderer: 6 to 10 freely licensed photos from Wikimedia Commons (no key needed), slow pan and zoom, Urdu narration and subtitles, a map pin card. Photo credits go in the description, as the licences require. The script must carry real narration (history, facts, food) so it is not a slideshow.
 - **Trending:** the YouTube API's most-popular list for Pakistan picks a topic; the cartoon cast reacts to it in an original sketch. Topics about real people, politics, religion or tragedy are skipped.
 
+### Per-channel AI keys and choosing a kind now (added 2026-12-30, owner request)
+
+- Each channel can have its own AI providers (for example its own Gemini API key), so each channel spends its own free quota. `ai_providers.channel_id` is nullable: null means shared by every channel (all existing rows stay shared). A channel uses its own enabled providers first, in priority order, then the shared ones. The Gemini voice key follows the same rule.
+- The AI Providers page lists the current channel's keys and the shared keys separately; a new key can be added to "this channel only" (the default when the user has more than one channel) or "all channels".
+- Every kind can be chosen when a channel is created, and the kind can be changed later on the Automation page. A kind that is not built yet makes no daily videos; its pages say "Daily videos start when this format is ready" instead of failing.
+- The owner signs in with one login and runs all four channels from it; each channel connects its own Gmail's YouTube channel.
+
 ### Order of work
 
-1. Channels and per-channel Google keys, with Cocabora migrated. Ship and check that daily runs still work.
+1. Channels and per-channel Google keys, with Cocabora migrated. Ship and check that daily runs still work. (Shipped.)
+1b. Per-channel AI keys; every kind selectable now.
 2. Urdu (writing, Gemini voice with Hindi fallback, Nastaliq subtitles). Switch Cocabora to Urdu.
 3. Tech channel.
 4. City channel (the new photo renderer).
