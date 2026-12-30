@@ -49,10 +49,11 @@ describe("Gemini voices per episode", () => {
     calls.length = 0; await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "c2" });
     expect(calls.map((c) => c.language)).toEqual(Array.from({ length: speakers(s) }, () => "hi"));
   });
-  it("voices one speaker line by line when the batch cannot be cut with confidence", async () => {
-    gap = 0.2; const s = story(6), lines = lineIds(s).length;
-    await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "c3" });
-    expect(calls.filter((c) => c.lines)).toHaveLength(speakers(s)); expect(calls.filter((c) => c.text)).toHaveLength(lines);
+  it("cuts a batch without clear pauses at its quietest points instead of voicing every line again, and keeps none of it", async () => {
+    gap = 0.2; const s = story(6), kept: string[] = [];
+    const { voices } = await prepareVoices({ story: s, cast: CAST, provider: "gemini", channelId: "c3", onTake: async (id) => { kept.push(id); } });
+    expect(calls.filter((c) => c.lines)).toHaveLength(speakers(s)); expect(calls.filter((c) => c.text)).toHaveLength(0);
+    expect(Object.keys(voices)).toHaveLength(lineIds(s).length); expect(kept).toEqual([]);
   });
   it("never voices a line that already has a saved take", async () => {
     const s = story(7); globalThis.fetch = vi.fn(async () => audio(["سلام"])) as typeof fetch;

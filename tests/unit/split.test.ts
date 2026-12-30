@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { estimateSpeechSec } from "@/core/story";
 import { durationOf } from "@/engine/audio/pcm";
-import { splitOnSilences } from "@/engine/audio/split";
+import { forceSplit, splitOnSilences } from "@/engine/audio/split";
 import { narrate, splitSentences } from "@/engine/audio/tts/narrate";
 import { speechWithGaps } from "./speech";
 
@@ -54,5 +54,24 @@ describe("narrator mode", () => {
   });
   it("returns null when the cut is uncertain", async () => {
     expect(await narrate("ایک۔ دو۔ تین۔", async () => pcm(speechWithGaps(["ایک دو تین"])))).toBeNull();
+  });
+});
+
+describe("the fallback cut for a batch read without clear pauses", () => {
+  it("still gives one piece per line, near each line's length, marked not sure", () => {
+    // Short 0.25 s pauses: too short for splitOnSilences, which gives up.
+    const rec = pcm(speechWithGaps(LINES, 0.25));
+    expect(splitOnSilences(rec, LINES)).toBeNull();
+    const cut = forceSplit(rec, LINES)!;
+    expect(cut.sure).toBe(false); expect(cut.parts).toHaveLength(3);
+    cut.parts.forEach((p, i) => expect(Math.abs(durationOf(p) - estimateSpeechSec(LINES[i]!))).toBeLessThan(0.6));
+  });
+  it("cuts a recording with no pauses at all into the right number of pieces", () => {
+    const rec = pcm(speechWithGaps(LINES, 0)), cut = forceSplit(rec, LINES)!;
+    expect(cut.parts).toHaveLength(3); for (const p of cut.parts) expect(durationOf(p)).toBeGreaterThan(0.5);
+  });
+  it("gives up on a recording far too short or long for the text", () => {
+    expect(forceSplit(pcm(speechWithGaps(["ایک"])), LINES)).toBeNull();
+    expect(forceSplit(pcm(speechWithGaps([...LINES, ...LINES, ...LINES, ...LINES])), LINES.slice(0, 2))).toBeNull();
   });
 });

@@ -44,3 +44,35 @@ export function splitOnSilences(p: Pcm, texts: string[], o: SplitOptions = {}): 
   }
   return { parts, sure };
 }
+
+/**
+ * The fallback when `splitOnSilences` is not confident: cuts at the quietest moment near where each line should end by
+ * its share of the letters, so a batch read without clear pauses is still used instead of voicing every line again
+ * (which would spend a request per line of a 10-a-day quota). The pieces are always marked not sure, so they are used
+ * for this render but never kept. Returns null only when the recording's length is implausible for the text, or when
+ * no cut can be placed between voiced frames.
+ */
+export function forceSplit(p: Pcm, texts: string[]): { parts: Pcm[]; sure: false } | null {
+  const n = texts.length;
+  if (!n || !p.samples.length) return null;
+  const frame = Math.max(1, Math.round(p.sampleRate * FRAME_SEC)), frames = Math.floor(p.samples.length / frame), rms = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) { let s = 0; for (let i = f * frame; i < (f + 1) * frame; i++) s += p.samples[i]! ** 2; rms[f] = Math.sqrt(s / frame); }
+  const sorted = [...rms].sort((a, b) => a - b), threshold = Math.max(0.004, (sorted[Math.floor(frames * 0.95)] ?? 0) * 0.06);
+  let first = 0; while (first < frames && rms[first]! < threshold) first++;
+  let last = frames - 1; while (last > first && rms[last]! < threshold) last--;
+  const voicedSec = (last - first + 1) * FRAME_SEC, wantSec = texts.reduce((a, t) => a + estimateSpeechSec(t), 0);
+  if (voicedSec < wantSec * 0.4 || voicedSec > wantSec * 2.5 + 2) return null;
+  // Energy smoothed over 150 ms, so a cut lands in a pause between words rather than inside a short dip.
+  const half = 7, smooth = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) { let s = 0, c = 0; for (let k = Math.max(0, f - half); k <= Math.min(frames - 1, f + half); k++) { s += rms[k]!; c++; } smooth[f] = s / c; }
+  const letters = texts.map((t) => [...t.replace(/[\s\p{P}]/gu, "")].length + 5), all = letters.reduce((a, b) => a + b, 0), span = last - first, window = Math.max(5, Math.round((span / n) * 0.35));
+  const cuts: number[] = []; let acc = 0, prev = first;
+  for (let i = 0; i < n - 1; i++) {
+    acc += letters[i]!; const want = first + Math.round((acc / all) * span), lo = Math.max(prev + 10, want - window), hi = Math.min(last - 10 * (n - 1 - i), want + window);
+    if (lo > hi) return null;
+    let best = lo; for (let f = lo; f <= hi; f++) if (smooth[f]! < smooth[best]!) best = f;
+    cuts.push(best); prev = best;
+  }
+  const edges = [0, ...cuts.map((f) => f * frame), p.samples.length];
+  return { parts: texts.map((_, i) => trimSilence({ samples: p.samples.slice(edges[i]!, edges[i + 1]!), sampleRate: p.sampleRate })), sure: false };
+}

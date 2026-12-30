@@ -4,7 +4,7 @@ import type { VoiceProfile } from "@/core/characters";
 import { apiFetch } from "@/lib/api";
 import { estimateSpeechSec } from "@/core/story";
 import { decodeAudio, repitch, tempoRatio, type Pcm } from "../pcm";
-import { splitOnSilences } from "../split";
+import { forceSplit, splitOnSilences } from "../split";
 import { TtsError, type TtsProvider } from "./types";
 import { withHindiFallback } from "./urdu";
 
@@ -54,7 +54,8 @@ export const geminiProvider: TtsProvider = {
   id: "gemini", label: "Gemini TTS", note: "Expressive voices with Hindi and Urdu support (Urdu lines it cannot say are read as Hindi). Uses your Gemini key and its free-tier quota.", languages: ttsLanguages.gemini, savesTakes: true,
   /**
    * Voices all of one character's lines in a single request, read with long pauses, and cuts the reply back into lines
-   * for `synthesize` to find in the session. When the cut is uncertain nothing is stored and the lines are voiced one by one.
+   * for `synthesize` to find in the session. An unclear cut falls back to the quietest points (used, never kept); only a
+   * failed batch or an implausible recording makes the lines be voiced one by one.
    */
   async prefetch({ texts, voice, language, channelId, session }) {
     for (const todo of batchesOf([...new Set(texts)].filter((t) => !session.has(keyOf(channelId, voice, language, t))))) {
@@ -65,7 +66,8 @@ export const geminiProvider: TtsProvider = {
         if ((e as Error).name === "AbortError" || HARD.has((e as TtsError).reason ?? "") || [401, 403, 404, 409].includes((e as TtsError).status ?? 0)) throw e;
         continue; // the batch failed for another reason (too long, refused in both languages): these lines are voiced one by one
       }
-      const cut = splitOnSilences(await decodeAudio(got.result), todo);
+      // A batch read without clear pauses is cut at its quietest points rather than voiced again line by line.
+      const audio = await decodeAudio(got.result), cut = splitOnSilences(audio, todo) ?? forceSplit(audio, todo);
       if (!cut) continue;
       cut.parts.forEach((pcm, i) => { session.set(keys[i]!, { pcm, spoken: got.language, unsure: !cut.sure } satisfies Take); if (got.language !== language) rememberHindi(keys[i]!); });
     }
