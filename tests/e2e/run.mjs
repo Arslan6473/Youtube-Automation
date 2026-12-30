@@ -161,17 +161,44 @@ try {
     google.state.ttsQuota = 0; for (const e of [ua, ub, en]) assert.equal((await post(page, `/api/episodes/${e}`, {}, "DELETE")).status, 200);
     assert.equal((await post(page, "/api/automation", { channelId: ch2, language: "en", tts_provider: "babble" }, "PATCH")).status, 200);
   });
-  await step("every kind can be chosen; a tech channel makes no daily video and logs no error", async () => {
-    const made = await post(page, "/api/channels", { name: "Tech later", kind: "tech" }); assert.equal(made.status, 200, JSON.stringify(made.body)); const ch3 = made.body.id; assert.equal(sql(`select kind from channels where id='${ch3}'`), "tech");
-    assert.equal((await post(page, "/api/automation", { channelId: ch3, enabled: true }, "PATCH")).status, 200);
+  await step("a tech channel makes a narrated explainer with no characters", async () => {
+    // The suite asks for more episodes in ten minutes than the generate route's limit (10) lets one user, so start this part with a fresh count.
+    sql(`delete from rate_limits where key = '${uid}:POST:/api/episodes/generate'`);
+    const made = await post(page, "/api/channels", { name: "Tech Explained", kind: "tech" }); assert.equal(made.status, 200, JSON.stringify(made.body)); const ch4 = made.body.id;
+    await page.goto(`${APP}/providers`); await page.getByRole("heading", { name: "This channel's keys" }).waitFor(); await page.getByLabel("API key").fill("e2e-tech-key"); await page.getByRole("button", { name: "Add and test" }).click(); await page.getByText("Provider added and tested").waitFor();
+    assert.equal(sql(`select count(*) from ai_providers where channel_id='${ch4}'`), "1");
+    assert.equal((await post(page, "/api/automation", { channelId: ch4, language: "ur", tts_provider: "gemini" }, "PATCH")).status, 200);
+    // A tech channel takes tech topics and a comedy channel comedy categories; "mix" fits both.
+    assert.equal((await post(page, "/api/automation", { channelId: ch4, category: "office" }, "PATCH")).status, 400); assert.equal((await post(page, "/api/automation", { channelId: ch1, category: "online_safety" }, "PATCH")).status, 400);
+    await page.goto(`${APP}/automation`); await page.getByLabel("Topic").selectOption("online_safety"); assert.equal(await page.getByLabel("Comedy category").count(), 0); assert.equal(await page.locator("main button[aria-pressed]").count(), 0, "a tech channel shows a character picker");
+    await page.getByRole("button", { name: "Save settings" }).click(); await page.getByText("Settings saved").waitFor(); await shot("automation-tech"); assert.equal(sql(`select category from channels where id='${ch4}'`), "online_safety");
+    await page.goto(`${APP}/generate`); assert.equal(await page.getByLabel("Topic").inputValue(), "online_safety"); assert.equal(await page.getByLabel("Language").inputValue(), "ur"); assert.equal(await page.locator("main button[aria-pressed]").count(), 0, "the generate page shows a cast picker"); assert.equal(await page.getByLabel("Comedy category").count(), 0); await shot("generate-tech");
+    const from = google.state.tts.length; await page.getByRole("button", { name: "Generate episode" }).click(); await page.waitForURL(/\/episodes\/[0-9a-f-]{36}/); const id = page.url().split("/").pop();
+    assert.equal(google.state.storyKeys.at(-1), "e2e-tech-key", "the tech channel's story did not use its own key"); assert.equal(google.state.storyLanguages.at(-1), "ur");
+    await poll(() => status(id), "awaiting_approval");
+    const story = JSON.parse(sql(`select story from episodes where id='${id}'`)); assert.deepEqual(story.characters, ["narrator"]); assert.equal(story.category, "online_safety");
+    assert.ok(+sql(`select count(*) from episode_scenes where episode_id='${id}'`) >= 3); assert.equal(sql(`select count(*) from episode_scenes where episode_id='${id}' and data->'graphic' is null`), "0", "a tech scene has no graphic");
+    assert.equal(sql(`select count(*) from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'character' <> 'narrator'`), "0");
+    assert.doesNotMatch(sql(`select title from episodes where id='${id}'`), /[\u0600-\u06FF]/, "a tech episode's title is not in English");
+    const tts = google.state.tts.slice(from), lines = +sql(`select count(*) from episode_scenes, jsonb_array_elements(data->'beats') b where episode_id='${id}' and b->>'text' is not null`);
+    console.log(`      Gemini voice requests for the tech episode: ${tts.length} (1 narrator, ${lines} lines)`);
+    assert.ok(tts.length >= 1 && tts.length <= 3, JSON.stringify(tts.map((x) => [x.lang, x.lines.length]))); assert.ok(tts.every((x) => x.lang === "ur" || x.lang === "hi"), "a narration line was not voiced in Urdu or Hindi"); assert.deepEqual([...new Set(tts.map((x) => x.key))], ["e2e-tech-key"], "the narration did not use the channel's own Gemini key");
+    await page.reload(); await page.getByText("Online safety", { exact: true }).waitFor(); await page.waitForFunction(() => document.querySelector("video")?.readyState >= 1); await shot("tech-episode");
+    assert.equal((await post(page, `/api/episodes/${id}`, {}, "DELETE")).status, 200); assert.equal((await post(page, "/api/channels/current", { id: ch1 })).status, 200);
+  });
+  await step("every kind can be chosen; a city channel makes no daily video and logs no error", async () => {
+    const made = await post(page, "/api/channels", { name: "City later", kind: "city" }); assert.equal(made.status, 200, JSON.stringify(made.body)); const ch3 = made.body.id; assert.equal(sql(`select kind from channels where id='${ch3}'`), "city");
+    assert.equal((await post(page, "/api/automation", { channelId: ch3, enabled: true, category: "office" }, "PATCH")).status, 200);
     await page.goto(`${APP}/automation`); await page.getByText("Daily videos start when this format is ready").waitFor(); await shot("automation-not-built");
     await page.goto(`${APP}/generate`); await page.getByText("Daily videos start when this format is ready").waitFor(); assert.equal(await page.getByRole("button", { name: "Generate episode" }).count(), 0);
     assert.equal((await post(page, "/api/episodes/generate", { channelId: ch3, category: "friends", language: "en", durationSec: 40, characters: [], premise: null })).status, 409);
     const errors = () => sql("select count(*) from generation_logs where level='error'"), before = errors(), r = await (await fetch(`${APP}/api/cron/daily`, { headers: { authorization: "Bearer cron-secret-cron-secret" } })).json();
-    assert.equal(r.created, 0, JSON.stringify(r)); assert.ok(r.results.includes("Tech later: Daily videos start when this format is ready"), JSON.stringify(r.results)); assert.equal(errors(), before);
-    assert.equal(sql(`select count(*) from episodes where channel_id='${ch3}'`), "0"); assert.equal(sql(`select last_run_result from channels where id='${ch3}'`), "Tech later: Daily videos start when this format is ready");
-    await page.goto(`${APP}/automation`); await page.getByLabel("Kind").selectOption("city"); await page.getByRole("button", { name: "Change kind" }).click(); await poll(() => sql(`select kind from channels where id='${ch3}'`), "city", 20_000); // the "Kind changed" notice can vanish when the page refreshes
-    assert.equal((await post(page, `/api/channels/${ch3}`, { kind: "radio" }, "PATCH")).status, 400); assert.equal((await post(page, `/api/channels/${ch3}`, { kind: "trending" }, "PATCH")).status, 200); assert.equal(sql(`select kind from channels where id='${ch3}'`), "trending");
+    assert.equal(r.created, 0, JSON.stringify(r)); assert.ok(r.results.includes("City later: Daily videos start when this format is ready"), JSON.stringify(r.results)); assert.equal(errors(), before);
+    assert.equal(sql(`select count(*) from episodes where channel_id='${ch3}'`), "0"); assert.equal(sql(`select last_run_result from channels where id='${ch3}'`), "City later: Daily videos start when this format is ready");
+    await page.goto(`${APP}/automation`); await page.getByLabel("Kind").selectOption("trending"); await page.getByRole("button", { name: "Change kind" }).click(); await poll(() => sql(`select kind from channels where id='${ch3}'`), "trending", 20_000); // the "Kind changed" notice can vanish when the page refreshes
+    assert.equal((await post(page, `/api/channels/${ch3}`, { kind: "radio" }, "PATCH")).status, 400); assert.equal((await post(page, `/api/channels/${ch3}`, { kind: "tech" }, "PATCH")).status, 200); assert.equal(sql(`select kind from channels where id='${ch3}'`), "tech");
+    // Now built, the same channel shows the tech form; the comedy category it still holds ("office") starts as "Surprise me".
+    await page.goto(`${APP}/automation`); assert.equal(await page.getByLabel("Topic").inputValue(), "mix"); await page.goto(`${APP}/generate`); assert.equal(await page.getByLabel("Topic").inputValue(), "mix");
     // An open episode would still be written, rendered and published as comedy, so the kind cannot change until it is finished or deleted.
     const open = await post(page, "/api/episodes/generate", { channelId: ch2, category: "friends", language: "en", durationSec: 40, characters: [], premise: null }); assert.equal(open.status, 200, JSON.stringify(open.body));
     const refused = await post(page, `/api/channels/${ch2}`, { kind: "tech" }, "PATCH"); assert.equal(refused.status, 409); assert.match(refused.body.error, /Finish or delete this channel's open episodes first/); assert.equal(sql(`select kind from channels where id='${ch2}'`), "comedy");

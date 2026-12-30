@@ -18,6 +18,8 @@ export const TECH_TOPIC_LABELS: Record<TechTopic, string> = {
   phone_tips: "Phone tips", online_safety: "Online safety", space_tech: "Space technology", future_tech: "Future technology",
 };
 export const isTechTopic = (v: unknown): v is TechTopic => (TECH_TOPICS as readonly unknown[]).includes(v);
+/** The label of an episode or channel category: a comedy category, a tech topic or "mix". Unknown ids are shown as they are. */
+export const categoryLabel = (c: string): string => c === "mix" ? "Surprise me" : isTechTopic(c) ? TECH_TOPIC_LABELS[c] : (CATEGORY_LABELS as Record<string, string>)[c] ?? c;
 
 /** Motion-graphic layouts of an explainer scene. */
 export const GRAPHIC_LAYOUTS = ["hero", "steps", "compare", "cycle", "stat", "list"] as const;

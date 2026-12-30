@@ -6,7 +6,7 @@ import { MetadataForm, ScriptEditor } from "@/components/episode-editors";
 import { Card, CardTitle, LinkButton, Notice, PageTitle, StatusPill } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { STAGE_LABELS, STAGES, type EpisodeStatus, type Stage } from "@/core/status";
-import { CATEGORY_LABELS, LANGUAGE_LABELS, type Category } from "@/core/vocab";
+import { categoryLabel, LANGUAGE_LABELS } from "@/core/vocab";
 import { uuid } from "@/server/http";
 import { requirePage } from "@/server/page";
 import { getCast, getStory, signedUrl } from "@/server/services/common";
@@ -24,7 +24,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const upload = pub[0], render = job[0], p = progress(ep.status, ep.failed_stage, render?.status === "running" ? render.stage : null), title = ep.title ?? "Untitled episode", editable = ["ready_to_render", "awaiting_approval", "failed", "rejected"].includes(ep.status), r = ep.video_report;
   return <><AutoRefresh active={["generating", "rendering", "uploading", "pending"].includes(ep.status)} seconds={5} />
     <PageTitle title={title} actions={story && <LinkButton href={`/studio?episode=${id}`}>Open in Animation Studio</LinkButton>}>{ep.summary}</PageTitle>
-    <div className="mb-6 flex flex-wrap items-center gap-3 text-sm text-dim"><StatusPill status={ep.status} /><span>{CATEGORY_LABELS[ep.category as Category] ?? ep.category}</span><span>{LANGUAGE_LABELS[ep.language]}</span>{ep.ai_provider && <span>Written by {ep.ai_provider}</span>}</div>
+    <div className="mb-6 flex flex-wrap items-center gap-3 text-sm text-dim"><StatusPill status={ep.status} /><span>{categoryLabel(ep.category)}</span><span>{LANGUAGE_LABELS[ep.language]}</span>{ep.ai_provider && <span>Written by {ep.ai_provider}</span>}</div>
     <ol className="mb-6 grid grid-cols-3 gap-2 sm:grid-cols-6">{STAGES.map((s, i) => { const bad = ep.status === "failed" && ep.failed_stage === s, now = p.at === s; return <li key={s}><div className={cx("h-1.5 rounded-full", bad ? "bg-coral" : now ? "belt" : i < p.done ? "bg-mint" : "bg-line")} /><p className={cx("mt-1.5 text-xs font-medium", bad ? "text-coral" : now || i < p.done ? "text-fg" : "text-dim")}>{STAGE_LABELS[s]}<span className="sr-only">: {bad ? "failed" : now ? "in progress" : i < p.done ? "done" : "waiting"}</span></p></li>; })}</ol>
     {render?.status === "running" && <Notice className="mb-4">{render.runner === "worker" ? "Cloud renderer" : "Browser"}: {render.note ?? "starting"} ({Math.round(render.progress * 100)}% of this stage)</Notice>}
     {ep.error && <Notice tone={ep.status === "failed" ? "error" : "info"} className="mb-4">{ep.status === "failed" ? "" : "Last attempt: "}{ep.error}</Notice>}

@@ -67,13 +67,14 @@ export async function startGateway() {
 /** Google OAuth, YouTube Data API with a strict resumable-upload protocol and injected faults, and Gemini chat and text-to-speech endpoints. */
 export async function startGoogle() {
   const vite = await createVite({ root, configFile: false, logLevel: "error", server: { middlewareMode: true }, appType: "custom", resolve: { alias: { "@": path.join(root, "src") } }, cacheDir: path.join(root, "node_modules/.vite-e2e") });
-  const { mockStory, MOCK_TEMPLATES, MOCK_URDU_TEMPLATES } = await vite.ssrLoadModule("/src/core/mock-stories.ts"), { PRESET_CHARACTERS } = await vite.ssrLoadModule("/src/core/characters.ts");
+  const { mockStory, mockExplainer, MOCK_TEMPLATES, MOCK_URDU_TEMPLATES } = await vite.ssrLoadModule("/src/core/mock-stories.ts"), { PRESET_CHARACTERS } = await vite.ssrLoadModule("/src/core/characters.ts");
   // Each OAuth client has its own secret. Codes and tokens are bound to the client that asked for them, and say which YouTube channel signed in.
   // `nextChannel` makes the next consent sign in as that channel, whatever the client's usual account is.
   const CLIENTS = { e2e: { secret: "e2e-google-secret", channel: "UC1" }, "client-2.apps.googleusercontent.com": { secret: "client-2-secret-value", channel: "UC2" } }, CHANNELS = { UC1: "Test Toons", UC2: "Tech Toons" };
-  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, storyKeys: [], storyLanguages: [], tts: [], refuseUrdu: 0, ttsQuota: 0, urdu: 0, seed: 0, nextChannel: null, access: new Map(), refresh: new Map() };
+  const s = { videos: [], sessions: new Map(), faults: [], chat: 0, log: [], revoked: false, brokenDrafts: 1, storyKeys: [], storyLanguages: [], explainers: 0, tts: [], refuseUrdu: 0, ttsQuota: 0, urdu: 0, seed: 0, nextChannel: null, access: new Map(), refresh: new Map() };
   const grant = (client, channel) => { const n = client === "e2e" && channel === "UC1" ? null : randomBytes(4).toString("hex"), g = { client, channel, at: n ? `at-${n}` : "at", rt: n ? `rt-${n}-secret` : "rt-super-secret" }; s.access.set(g.at, g); s.refresh.set(g.rt, g); return g; };
   grant("e2e", "UC1");
+  const KEYS = ["e2e-gemini-key", "e2e-channel-key", "e2e-tech-key"];
   const server = await listen(P.google, async (req, res) => {
     const u = new URL(req.url, keys.google), body = await read(req); s.log.push(`${req.method} ${u.pathname}`);
     if (u.pathname === "/o/oauth2/v2/auth") { const client = u.searchParams.get("client_id"); if (!CLIENTS[client]) return json(res, 400, { error: "invalid_client" }); const code = `code.${client}.${s.nextChannel ?? CLIENTS[client].channel}`; s.nextChannel = null; res.writeHead(302, { location: `${u.searchParams.get("redirect_uri")}?${new URLSearchParams({ code, state: u.searchParams.get("state") })}` }); return res.end(); }
@@ -85,9 +86,18 @@ export async function startGoogle() {
     }
     if (u.pathname === "/revoke") return json(res, 200, {});
     if (u.pathname === "/v1beta/openai/chat/completions") {
-      // The shared key, and a second key that only one channel owns. Each story request records which key wrote it.
-      const key = (req.headers.authorization ?? "").replace(/^Bearer /, ""); if (!["e2e-gemini-key", "e2e-channel-key"].includes(key)) return json(res, 400, [{ error: { message: "API key not valid" } }]); s.chat++;
-      const msg = JSON.parse(body).messages; if (!msg[0].content.includes("direct 2D cartoon")) return json(res, 200, { choices: [{ message: { content: '{"ok":true}' } }] });
+      // The shared key, and keys that only one channel owns. Each story request records which key wrote it.
+      const key = (req.headers.authorization ?? "").replace(/^Bearer /, ""); if (!KEYS.includes(key)) return json(res, 400, [{ error: { message: "API key not valid" } }]); s.chat++;
+      const msg = JSON.parse(body).messages;
+      // A tech explainer request gets the app's own mock explainer (Urdu when the prompt asks for Urdu script) for the requested topic.
+      if (msg[0].content.includes("tech explainer")) {
+        const ask = msg.find((m) => m.role === "user").content, topic = /topic value "(\w+)"/.exec(ask)[1], urdu = ask.includes('Language value: "ur"') && /Urdu script/.test(ask);
+        s.storyKeys.push(key); s.storyLanguages.push(urdu ? "ur" : "en"); s.explainers++;
+        const e = mockExplainer({ topic, language: urdu ? "ur" : "en", durationSec: 40, recent: [], seed: 0 });
+        if (s.explainers > 1) { const w = () => randomBytes(4).toString("hex"); Object.assign(e, { title: `Fresh Tech ${w()}`, summary: `${w()} ${w()} ${w()} ${w()} ${w()}.` }); }
+        return json(res, 200, { choices: [{ message: { content: JSON.stringify(e) } }] });
+      }
+      if (!msg[0].content.includes("direct 2D cartoon")) return json(res, 200, { choices: [{ message: { content: '{"ok":true}' } }] });
       s.storyKeys.push(key);
       if (s.brokenDrafts-- > 0) return json(res, 200, { choices: [{ message: { content: '{"title":"Half a story"}' } }] });
       const ask = msg.find((m) => m.role === "user").content, cast = PRESET_CHARACTERS.filter((c) => ask.includes(`- ${c.slug} `)), category = /category value "(\w+)"/.exec(ask)[1], n = s.seed++ % MOCK_TEMPLATES.length;
@@ -105,7 +115,7 @@ export async function startGoogle() {
       // Several lines (one paragraph each, after ":\n\n") are read with 1.5 s of silence between them, as the app asks.
       const key = req.headers["x-goog-api-key"], b = JSON.parse(body), ask = b.input[0].content[0].text, lang = /ur-PK/.test(ask) ? "ur" : /hi-IN/.test(ask) ? "hi" : "other";
       const lines = ask.includes(":\n\n") ? ask.slice(ask.indexOf(":\n\n") + 3).split("\n\n") : [ask.slice(ask.indexOf(": ") + 2)];
-      if (!["e2e-gemini-key", "e2e-channel-key"].includes(key)) return json(res, 400, { error: { message: "API key not valid" } });
+      if (!KEYS.includes(key)) return json(res, 400, { error: { message: "API key not valid" } });
       // `ttsQuota` makes that many requests come back as the free daily limit used up, resetting hours later.
       if (s.ttsQuota > 0) { s.ttsQuota--; s.tts.push({ key, lang, lines, ok: false, quota: true }); return json(res, 429, { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "You exceeded your current quota", details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "40000s" }] } }); }
       const refused = lang === "ur" && s.refuseUrdu > 0; if (refused) s.refuseUrdu--; s.tts.push({ key, lang, lines, ok: !refused });
