@@ -43,7 +43,7 @@ async function ask(body: Ask): Promise<ArrayBuffer> {
     if (reason === "quota") {
       const wait = Number(b?.retryAfter ?? geminiPacing.ms / 1000) * 1000;
       if (attempt === 1 && wait <= geminiPacing.maxWaitMs) { await geminiPacing.sleep(Math.max(0, wait - geminiPacing.ms)); continue; } // pace() adds the rest
-      throw new TtsError(QUOTA_USED_UP, 429, "quota");
+      throw new TtsError(b?.detail ? `${QUOTA_USED_UP} Google said: ${String(b.detail).slice(0, 300)}` : QUOTA_USED_UP, 429, "quota");
     }
     throw new TtsError(b?.error ?? `Gemini TTS failed (${res.status})`, res.status, reason);
   }

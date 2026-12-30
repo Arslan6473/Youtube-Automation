@@ -31,6 +31,19 @@ describe("Urdu story prompt", () => {
     const m = metadataFromStory(s); expect(m.tags).toContain("urdu cartoon"); for (const t of [m.title, m.description, ...m.tags]) expect(t).not.toMatch(URDU);
     const tl = buildTimeline(s); expect(tl.dialogue.length).toBeGreaterThan(5);
   });
+  it("sends a story back when its title, description or tags are not in English", () => {
+    const s = mockStory(request({ language: "ur" }));
+    const bad = { ...s, title: "ماہر کا خفیہ کوپن | Urdu Cartoon", metadata: { ...s.metadata, description: "मज़ेदार कार्टून", tags: [...s.metadata.tags, "کارٹون"] } };
+    expect(checkStory(bad, CAST).map((i) => i.path)).toEqual(["title", "metadata.description", `metadata.tags[${s.metadata.tags.length}]`]);
+    expect(checkStory({ ...s, title: "Café Chaos | Urdu Cartoon" }, CAST)).toEqual([]);
+  });
+  it("sends back a story that jokes about suicide, in Urdu or English", () => {
+    const s = mockStory(request({ language: "ur" })), [scene] = s.scenes, beat = scene!.beats.findIndex((b) => b.text);
+    const withLine = (text: string) => ({ ...s, scenes: [{ ...scene!, beats: scene!.beats.map((b, i) => (i === beat ? { ...b, text } : b)) }, ...s.scenes.slice(1)] });
+    expect(checkStory(withLine("دکاندار نے خودکشی کے شوق میں دکان دے دی۔"), CAST).map((i) => i.path)).toEqual([`scenes[0].beats[${beat}]`]);
+    expect(checkStory(withLine("He nearly committed suicide over a coupon"), CAST).length).toBe(1);
+    expect(checkStory(withLine("یہ لو ہمارا آفیشل کوپن۔"), CAST)).toEqual([]);
+  });
   it("pauses longer after an Urdu full stop", () => {
     const [a, b, c] = timeWords("ایک دو۔ تین،", 0, 3); expect(b!.end - b!.start).toBeGreaterThan(a!.end - a!.start); expect(c!.end).toBe(3);
   });

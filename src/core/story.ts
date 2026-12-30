@@ -65,6 +65,11 @@ export function estimateStorySec(story: Story): number {
 
 export type StoryIssue = { path: string; message: string };
 
+/** A letter from any script other than Latin (Urdu, Hindi, ...). */
+const NOT_LATIN = /(?![\p{Script=Latin}])\p{L}/u;
+/** Suicide and self-harm in English, Roman Urdu, Urdu and Hindi. */
+const DARK = /suicid|self[- ]?harm|kill (him|her|my|your|them)sel|khud ?kushi|خود ?کشی|اپنی جان لے|आत्महत्या|ख़ुदकुशी|खुदकुशी/iu;
+
 /** Rules Zod cannot express: cast integrity, the 3-second hook and whether the script fits the running time. */
 export function checkStory(story: Story, cast: CastMember[]): StoryIssue[] {
   const issues: StoryIssue[] = [];
@@ -90,6 +95,16 @@ export function checkStory(story: Story, cast: CastMember[]): StoryIssue[] {
     if (scene.camera.focus && !onStage.has(scene.camera.focus)) add(`scenes[${si}].camera.focus`, `"${scene.camera.focus}" is not in this scene`);
   });
   if (lines < 4) add("scenes", "Write at least 4 spoken lines");
+
+  // YouTube limits ads on suicide and self-harm even as a joke, so those words send the story back in any language.
+  const said = (b: { text: string | null }) => b.text ?? "";
+  story.scenes.forEach((scene, si) => scene.beats.forEach((b, i) => { if (DARK.test(said(b))) add(`scenes[${si}].beats[${i}]`, "No suicide, self-harm or killing, not even as a joke. Rewrite this line"); }));
+  for (const [path, v] of [["title", story.title], ["summary", story.summary]] as const) if (DARK.test(v)) add(path, "No suicide, self-harm or killing, not even as a joke");
+
+  // The title and everything YouTube shows besides the video stay in English, whatever language the characters speak.
+  const english = (path: string, value: string) => { if (NOT_LATIN.test(value)) add(path, "Write this in plain English with Latin letters only; only the spoken lines follow the episode language"); };
+  english("title", story.title); english("summary", story.summary); english("metadata.description", story.metadata.description);
+  story.metadata.tags.forEach((t, i) => english(`metadata.tags[${i}]`, t)); story.metadata.hashtags.forEach((t, i) => english(`metadata.hashtags[${i}]`, t));
 
   const first = story.scenes[0]?.beats[0];
   if (first && !first.text && first.pauseAfterMs > 1200) add("scenes[0].beats[0]", "The hook must land in the first 3 seconds: start talking or acting immediately");

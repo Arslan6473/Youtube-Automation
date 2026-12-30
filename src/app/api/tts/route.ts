@@ -23,7 +23,7 @@ export const POST = route({ allow: ["user", "worker"], body, rate: [120, 600] },
   const raw = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = String(raw?.error?.message ?? raw?.[0]?.error?.message ?? res.status), reason = classifyGeminiFailure(res.status, detail), e = fail(reason, detail), wait = retryAfter(raw, res.headers.get("retry-after"));
-    if (reason === "quota" && wait !== null) e.extra = { ...e.extra, retryAfter: String(wait) };
+    if (reason === "quota") e.extra = { ...e.extra, detail: detail.slice(0, 300), ...(wait !== null ? { retryAfter: String(wait) } : {}) };
     throw e;
   }
   const audio = findAudio(raw); if (!audio) throw fail("no_audio", "");

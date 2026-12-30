@@ -22,7 +22,7 @@ const LANGUAGE_RULES: Record<Language, string> = {
     "Use natural spoken Urdu, the way a family in Lahore or Karachi talks at home: short, warm and casual, not formal or bookish. Everyday English loanwords (فون، آفس، وائی فائی) are fine, written in Urdu script.",
     "Use Urdu punctuation: ۔ to end a sentence, ، for a comma, ؟ for a question.",
     "Inside dialogue, call the characters by their cast names written in Urdu script. The character fields stay the slugs.",
-    "metadata.tags: include English search keywords such as urdu cartoon or funny cartoon.",
+    "But title, summary, metadata.description, tags and hashtags are in plain English with Latin letters, never Urdu script; the title may end with | Urdu Cartoon. Tags include English search keywords such as urdu cartoon or funny cartoon.",
     "Scene descriptions and backgroundDescription stay in English; they are never shown.",
   ].join(" "),
 };

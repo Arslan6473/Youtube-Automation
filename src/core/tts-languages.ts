@@ -63,7 +63,7 @@ export function geminiFailureMessage(reason: TtsFailure, detail: string): string
   const d = detail.slice(0, 300);
   switch (reason) {
     case "auth": return `Gemini TTS: the Gemini key was refused (${d}). Check it on the AI Providers page.`;
-    case "quota": return "Gemini TTS: the free-tier limit was reached. Try later or switch the voice provider.";
+    case "quota": return `Gemini TTS: the free-tier limit was reached (${d}). Try later or switch the voice provider.`;
     case "config": return `Gemini TTS: the voice model was not found (${d}). Check GEMINI_TTS_MODEL.`;
     case "unavailable": return `Gemini TTS is unavailable right now (${d}).`;
     case "no_audio": return "Gemini TTS returned no audio";

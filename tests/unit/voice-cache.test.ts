@@ -7,12 +7,12 @@ import { speechWithGaps } from "./speech";
 // A stand-in for our /api/tts route: one line becomes speech; several lines come back read with pauses, as Gemini is asked to.
 type Body = { language: string; text?: string; lines?: string[] };
 const calls: Body[] = [];
-let refuseUrdu = false, gap = 1.5, quota: { retryAfter?: number }[] = [], down = 0, stretch = 1, inner = 0;
+let refuseUrdu = false, gap = 1.5, quota: { retryAfter?: number; detail?: string }[] = [], down = 0, stretch = 1, inner = 0;
 const audio = (texts: string[]) => new Response(speechWithGaps(texts, gap, 24000 * stretch).buffer as ArrayBuffer);
 vi.mock("@/lib/api", () => ({
   apiFetch: vi.fn(async (_url: string, body: Body) => {
     calls.push(body);
-    const q = quota.shift(); if (q) return new Response(JSON.stringify({ error: "quota", reason: "quota", ...(q.retryAfter !== undefined ? { retryAfter: String(q.retryAfter) } : {}) }), { status: 429 });
+    const q = quota.shift(); if (q) return new Response(JSON.stringify({ error: "quota", reason: "quota", ...(q.retryAfter !== undefined ? { retryAfter: String(q.retryAfter) } : {}), ...(q.detail ? { detail: q.detail } : {}) }), { status: 429 });
     if (body.lines && down > 0) { down--; return new Response(JSON.stringify({ error: "Gemini did not answer in time", reason: "unavailable" }), { status: 503 }); }
     if (refuseUrdu && body.language === "ur") return new Response(JSON.stringify({ error: "no audio", reason: "no_audio" }), { status: 502 });
     if (body.lines && inner) { const [a, ...rest] = body.lines, w = a!.split(" "), h = Math.ceil(w.length / 2); return new Response(speechWithGaps([w.slice(0, h).join(" "), w.slice(h).join(" "), ...rest], [inner, ...rest.map(() => gap)]).buffer as ArrayBuffer); }
@@ -115,9 +115,9 @@ describe("Gemini free-tier limits", () => {
     await expect(geminiProvider.synthesize({ ...req, text: "دوسری بات۔", session: new Map() })).rejects.toMatchObject({ message: QUOTA_USED_UP, reason: "quota" });
     expect(calls.map((c) => c.language)).toEqual(["ur", "ur"]);
   });
-  it("does not wait for a daily limit that resets hours later", async () => {
-    quota = [{ retryAfter: 40_000 }];
-    await expect(geminiProvider.synthesize({ ...req, text: "تیسری بات۔", session: new Map() })).rejects.toMatchObject({ reason: "quota" }); expect(calls).toHaveLength(1);
+  it("does not wait for a daily limit that resets hours later, and says what Google said", async () => {
+    quota = [{ retryAfter: 40_000, detail: "Quota exceeded for metric: generate_requests_per_model_per_day, limit: 10" }];
+    await expect(geminiProvider.synthesize({ ...req, text: "تیسری بات۔", session: new Map() })).rejects.toMatchObject({ reason: "quota", message: `${QUOTA_USED_UP} Google said: Quota exceeded for metric: generate_requests_per_model_per_day, limit: 10` }); expect(calls).toHaveLength(1);
   });
   it("spaces requests to stay under three a minute", async () => {
     geminiPacing.ms = 21_000;
