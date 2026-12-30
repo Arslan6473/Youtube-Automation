@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { isBuilt, NOT_BUILT_NOTICE } from "@/core/channels";
 import type { CastMember } from "@/core/characters";
 import { metadataFromStory, normalizeMetadata, type VideoMetadata } from "@/core/metadata";
 import { beatId, checkStory, storySchema, type Story } from "@/core/story";
@@ -41,8 +42,10 @@ async function cancelRender(episodeId: string) { ok(await adminDb().from("genera
 
 /** Story stage: write, validate, store scenes, then queue the render. Never leaves the episode stuck. */
 export async function generateStory(userId: string, episodeId: string, deadline?: number): Promise<EpisodeRow> {
-  const db = adminDb();
-  let ep = await transition(await getEpisode(userId, episodeId), "generating"), jobId: string | null = null, stage: "story" | "scenes" = "story";
+  const db = adminDb(), current = await getEpisode(userId, episodeId);
+  // Every caller (generate, retry, the daily run) stops here for a channel whose format is not built, before the episode changes.
+  if (!isBuilt((await channelOf(current)).kind)) throw new HttpError(409, `${NOT_BUILT_NOTICE}. This channel makes no comedy episodes.`);
+  let ep = await transition(current, "generating"), jobId: string | null = null, stage: "story" | "scenes" = "story";
   try {
     jobId = must(await db.from("generation_jobs").insert({ user_id: userId, episode_id: ep.id, kind: "story", status: "running", stage, runner: "server", attempts: 1, max_attempts: 1, lease_until: new Date(Date.now() + 310_000).toISOString() }).select("id").single()).id;
     const all = must(await db.from("characters").select("*").eq("user_id", userId).eq("active", true).order("created_at")).map(toCast);

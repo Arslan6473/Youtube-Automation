@@ -23,13 +23,13 @@ export const POST = route({ allow: ["user", "worker"], body, rate: [120, 600] },
 });
 /**
  * The worker renders for any account. For an episode's channel it uses that channel's keys like a person would;
- * otherwise the environment's key, else the first saved Gemini key.
+ * otherwise the environment's key, else the first saved Gemini key that is shared by all of its owner's channels.
  */
 async function workerKey(channelId: string | undefined) {
   const ch = channelId ? must(await adminDb().from("channels").select("id, user_id").eq("id", channelId).limit(1))[0] : null;
   if (channelId && !ch) throw new HttpError(404, "Channel not found");
   if (ch) return geminiKey(ch.user_id, ch.id);
-  const r = env.aiKey("gemini") ? null : must(await adminDb().from("ai_providers").select("user_id").eq("kind", "gemini").eq("has_key", true).limit(1))[0];
+  const r = env.aiKey("gemini") ? null : must(await adminDb().from("ai_providers").select("user_id").eq("kind", "gemini").eq("has_key", true).is("channel_id", null).limit(1))[0];
   return env.aiKey("gemini") ?? (r ? geminiKey(r.user_id) : null);
 }
 

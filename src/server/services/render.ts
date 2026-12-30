@@ -1,4 +1,5 @@
 import "server-only";
+import { isBuilt } from "@/core/channels";
 import { UrlSource } from "mediabunny";
 import type { Stage } from "@/core/status";
 import { validateVideo } from "@/core/validate-video";
@@ -67,7 +68,7 @@ export async function completeRender(actor: Actor, jobId: string, token: string)
   await log(job.user_id, job.episode_id, "validation", "info", `Verified MP4: H.264 ${report.width}x${report.height}, AAC, ${report.durationSec.toFixed(1)}s, ${(size / 1048576).toFixed(1)} MB`);
 
   const ep = await getEpisode(job.user_id, job.episode_id), s = await channelOf(ep);
-  if (s.enabled && s.mode === "automatic" && (await workerHealth()).ready) {
+  if (s.enabled && s.mode === "automatic" && isBuilt(s.kind) && (await workerHealth()).ready) {
     if (ep.origin === "scheduled") try { return { status: "uploading", publishingJobId: (await enqueuePublish(job.user_id, job.episode_id)).id }; } catch (e) { await log(job.user_id, job.episode_id, "upload", "error", `Could not publish automatically: ${(e as Error).message}`); }
   }
   return { status: "awaiting_approval", publishingJobId: null };

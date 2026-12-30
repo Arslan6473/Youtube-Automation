@@ -14,7 +14,7 @@ export const POST = route({ body, rate: [20, 600] }, async ({ body: b, actor }) 
   if (b.kind === "openai_compatible") { const bad = checkBaseUrl(b.baseUrl ?? "", env.isProduction()); if (bad) throw new HttpError(400, bad); if (!b.model) throw new HttpError(400, "Enter the model name"); }
   if (preset && !b.apiKey) throw new HttpError(400, "Paste an API key");
   const channelId = b.channelId ? (await getChannel(actor.userId, b.channelId)).id : null; // 404 for another user's channel
-  const db = adminDb(), count = must(await db.from("ai_providers").select("id").eq("user_id", actor.userId)).length; if (count >= 10) throw new HttpError(400, "You can save up to 10 providers");
+  const db = adminDb(), count = must(await db.from("ai_providers").select("id").eq("user_id", actor.userId)).length; if (count >= 10) throw new HttpError(400, "You can save up to 10 AI keys across all channels");
   const row = must(await db.from("ai_providers").insert({ user_id: actor.userId, channel_id: channelId, kind: b.kind, label: b.label ?? preset?.label ?? (b.kind === "mock" ? "Mock writer" : "Custom provider"), base_url: b.kind === "openai_compatible" ? b.baseUrl! : null, model: b.model || preset?.model || "mock", priority: (count + 1) * 10, has_key: Boolean(b.apiKey) }).select("id").single());
   if (b.apiKey) try { await putSecret(actor.userId, "ai_api_key", b.apiKey, row.id); } catch (e) { ok(await db.from("ai_providers").delete().eq("id", row.id)); throw e; }
   return { id: row.id };

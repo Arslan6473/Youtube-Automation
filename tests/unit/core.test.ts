@@ -3,7 +3,7 @@ import { BUILT_KINDS, isBuilt, orderForChannel, pickChannel } from "@/core/chann
 import { characterInputSchema, PRESET_CHARACTERS } from "@/core/characters";
 import { MOCK_TEMPLATES } from "@/core/mock-stories";
 import { fullDescription, normalizeMetadata } from "@/core/metadata";
-import { isMissingTable } from "@/core/setup";
+import { isMissingColumn, isMissingTable } from "@/core/setup";
 import { isTimeZone, localDate, nextSlot, zonedToUtc } from "@/core/schedule";
 import { canTransition, EPISODE_STATUSES } from "@/core/status";
 import type { Story } from "@/core/story";
@@ -40,6 +40,14 @@ describe("channels", () => {
     expect(orderForChannel([], "ch1")).toEqual([]);
   });
   it("only comedy makes daily videos so far", () => { expect(BUILT_KINDS).toEqual(["comedy"]); expect(isBuilt("comedy")).toBe(true); for (const k of ["tech", "city", "trending", "nope"]) expect(isBuilt(k)).toBe(false); });
+  it("spots a database that has not had the per-channel AI keys upgrade", () => {
+    expect(isMissingColumn({ code: "42703", message: "column ai_providers.channel_id does not exist" }, "channel_id")).toBe(true);
+    expect(isMissingColumn({ code: "PGRST204", message: "Could not find the 'channel_id' column of 'ai_providers' in the schema cache" }, "channel_id")).toBe(true);
+    expect(isMissingColumn({ message: 'column "channel_id" does not exist' }, "channel_id")).toBe(true);
+    expect(isMissingColumn({ code: "42703", message: "column ai_providers.other does not exist" }, "channel_id")).toBe(false);
+    expect(isMissingColumn({ code: "42501", message: "permission denied for table ai_providers" }, "channel_id")).toBe(false);
+    expect(isMissingColumn(null, "channel_id")).toBe(false);
+  });
   it("picks the wanted channel, else the first", () => { const list = [{ id: "a" }, { id: "b" }]; expect(pickChannel(list, "b")!.id).toBe("b"); expect(pickChannel(list, "zz")!.id).toBe("a"); expect(pickChannel(list, undefined)!.id).toBe("a"); expect(pickChannel([], "a")).toBeNull(); });
 });
 
